@@ -1,6 +1,207 @@
+# Personal Memory System — AI Agent Installation Guide
+
+> This document is written for AI Agents (Claude Code). In Claude Code, say: "Please read INSTALL.md and help me install this system."
+
+## Recommended: One-Click Automated Install
+
+If the user wants a quick installation, **prefer the automated install script**:
+
+```bash
+cd /path/to/personal-memory-system
+python3 scripts/auto-install.py --name "Username" --install-dir "install-path"
+```
+
+This script automatically completes all steps (environment detection → template installation → Hook installation → npm install → npm build → post-install tests → report generation).
+
+If the automated install fails or the user needs more control, follow the step-by-step guide below.
+
+## Prerequisites
+
+Please confirm the following tools are installed:
+- Claude Code CLI (`claude --version`)
+- Python 3.8+ (`python3 --version`)
+- Node.js 18+ (`node --version`)
+
+---
+
+## Phase 1: Environment Detection
+
+Use the Bash tool to run the following checks:
+
+```bash
+claude --version
+python3 --version
+node --version
+ls -la ~/.claude/
+```
+
+If an existing personal management system is found (CLAUDE.md + `_me/` directory exists), use AskUserQuestion to ask the user:
+- Option A: Back up existing system and perform a fresh install
+- Option B: Merge install (preserve existing user data)
+- Option C: Cancel installation
+
+---
+
+## Phase 2: Collect User Information
+
+Use the AskUserQuestion tool to collect information in the following order:
+
+### Question 1: Basic Information
+```
+Question: "What is your name?"
+Type: Text input
+```
+
+### Question 2: Role
+```
+Question: "What is your primary role?"
+Options:
+  - Product Manager
+  - Engineer
+  - Designer
+  - Operations/Marketing
+  - Other (custom)
+```
+
+### Question 3: Domain Selection
+```
+Question: "Which domain workspaces would you like to use?"
+Type: Multi-select
+Options:
+  - Product (Product/PRD) — Product design, PRD writing
+  - Growth (Growth/Operations) — Growth strategy, KOL campaigns
+```
+
+### Question 4: Installation Path
+```
+Question: "Which directory should the system be installed to?"
+Default: ~/Documents/personal-memory
+```
+
+---
+
+## Phase 3: Execute Installation
+
+After collecting information, use the Bash tool to run the automated install script (recommended):
+
+```bash
+cd /path/to/personal-memory-system
+python3 scripts/auto-install.py \
+  --name "Username" \
+  --role "Role" \
+  --domains "Product,Growth" \
+  --install-dir "install-path"
+```
+
+This script automatically completes Phases 3-5 (template installation + Hook installation + Memory Server build + verification).
+
+If auto-install.py is not available, use the basic install script:
+
+```bash
+python3 scripts/install.py \
+  --name "Username" \
+  --role "Role" \
+  --domains "Product,Growth" \
+  --install-dir "install-path"
+```
+
+---
+
+## Phase 4: Build Memory Server
+
+> If you used `auto-install.py`, this step has already been completed and can be skipped.
+
+```bash
+cd install-path/.claude/memory-server
+npm install
+npm run build
+```
+
+Verify the build was successful:
+```bash
+ls -la dist/index.js
+```
+
+---
+
+## Phase 5: Verify Installation
+
+Use the automated verification tool (recommended):
+
+```bash
+python3 scripts/verify-installation.py install-path
+```
+
+Supports `--fix` for automatic repair of common issues, `--json` for JSON output.
+
+Or manually follow the verification checklist in VERIFY.md. Key checks:
+
+1. File structure integrity
+```bash
+ls -la install-path/CLAUDE.md
+ls -la install-path/_me/profile.md
+ls -la install-path/.claude/hooks/session-start.py
+ls -la install-path/.claude/memory-server/dist/index.js
+```
+
+2. Hook scripts are executable
+```bash
+python3 install-path/.claude/hooks/session-start.py --help 2>/dev/null; echo "Exit: $?"
+```
+
+3. MCP configuration exists
+```bash
+cat install-path/.mcp.json
+```
+
+---
+
+## Phase 6: Guide User Through Profile Setup
+
+After installation, guide the user to edit the following files:
+
+1. `_me/profile.md` — Fill in basic information, areas of responsibility, current focus
+2. `_me/writing-style.md` — Configure writing style preferences
+3. `_me/preferences.md` — Work and tool preferences (can be accumulated automatically over time)
+
+Inform the user:
+- Restart Claude Code to activate Hooks
+- Run `claude chat` in the installation directory to test
+- Hooks will automatically load your personal profile at the start of each session
+- Lessons learned will be automatically captured during usage
+
+---
+
+## Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| Hooks not triggering | Check hook configuration paths in `.claude/settings.local.json` |
+| MCP search returns no results | Confirm `npm run build` succeeded, check paths in `.mcp.json` |
+| Layer 0 not loaded | Check if `session-start.py` can execute normally |
+| Vector search unavailable | Set `OPENAI_API_KEY` environment variable; FTS5 text search still works |
+
+---
+
+<details>
+<summary>中文版 / Chinese Version</summary>
+
 # Personal Memory System — AI Agent 安装向导
 
 > 此文档为 AI Agent（Claude Code）编写。请在 Claude Code 中说："请阅读 INSTALL.md 并帮我安装这个系统"。
+
+## 推荐方式：一键自动安装
+
+如果用户希望快速安装，**优先使用自动化安装脚本**：
+
+```bash
+cd /path/to/personal-memory-system
+python3 scripts/auto-install.py --name "用户名" --install-dir "安装路径"
+```
+
+此脚本自动完成所有步骤（环境检测 → 模板安装 → Hook 安装 → npm install → npm build → 安装后测试 → 生成报告）。
+
+如果自动安装失败或用户需要更多控制，按以下分步指引操作。
 
 ## 前置条件
 
@@ -69,10 +270,22 @@ ls -la ~/.claude/
 
 ## Phase 3: 执行安装
 
-收集完信息后，使用 Bash 工具执行安装脚本：
+收集完信息后，使用 Bash 工具执行自动化安装脚本（推荐）：
 
 ```bash
 cd /path/to/personal-memory-system
+python3 scripts/auto-install.py \
+  --name "用户名" \
+  --role "角色" \
+  --domains "Product,Growth" \
+  --install-dir "安装路径"
+```
+
+此脚本自动完成 Phase 3-5（模板安装 + Hook 安装 + Memory Server 构建 + 验证）。
+
+如果 auto-install.py 不可用，使用基础安装脚本：
+
+```bash
 python3 scripts/install.py \
   --name "用户名" \
   --role "角色" \
@@ -83,6 +296,8 @@ python3 scripts/install.py \
 ---
 
 ## Phase 4: 构建 Memory Server
+
+> 如果使用了 `auto-install.py`，此步骤已自动完成，可跳过。
 
 ```bash
 cd 安装路径/.claude/memory-server
@@ -99,7 +314,15 @@ ls -la dist/index.js
 
 ## Phase 5: 验证安装
 
-执行 VERIFY.md 中的验证清单。关键检查项：
+使用自动化验证工具（推荐）：
+
+```bash
+python3 scripts/verify-installation.py 安装路径
+```
+
+支持 `--fix` 自动修复常见问题，`--json` 输出 JSON 格式。
+
+或手动执行 VERIFY.md 中的验证清单。关键检查项：
 
 1. 文件结构完整性
 ```bash
@@ -145,3 +368,5 @@ cat 安装路径/.mcp.json
 | MCP 搜索无结果 | 确认 `npm run build` 成功，检查 `.mcp.json` 中的路径 |
 | Layer 0 未加载 | 检查 `session-start.py` 是否能正常执行 |
 | 向量搜索不可用 | 设置 `OPENAI_API_KEY` 环境变量，FTS5 文本搜索仍可使用 |
+
+</details>

@@ -1,0 +1,846 @@
+#!/usr/bin/env python3
+"""
+Phase 1: Data extraction from ~/.claude conversation history.
+
+Extractors:
+- HistoryExtractor: Scan history.jsonl for project distribution, keywords, language
+- TranscriptSampler: Sample session JSONL files for deep analysis
+- LearningExtractor: Extract learning signals from sampled sessions
+- PlanExtractor: Extract work themes from plan files
+- StatsExtractor: Parse stats-cache.json for usage patterns
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+# Add hooks lib to path for reuse
+_REPO_ROOT = Path(__file__).parent.parent.parent
+_HOOKS_LIB = _REPO_ROOT / "core" / "hooks"
+if str(_HOOKS_LIB) not in sys.path:
+    sys.path.insert(0, str(_HOOKS_LIB))
+
+from .evidence import EvidenceBundle
+
+
+# ── CJK detection ──────────────────────────────────────────
+
+def _is_cjk(char: str) -> bool:
+    """Check if a character is CJK."""
+    cp = ord(char)
+    return (
+        (0x4E00 <= cp <= 0x9FFF)       # CJK Unified Ideographs
+        or (0x3400 <= cp <= 0x4DBF)    # CJK Extension A
+        or (0xF900 <= cp <= 0xFAFF)    # CJK Compatibility
+        or (0x3000 <= cp <= 0x303F)    # CJK Symbols
+        or (0xFF00 <= cp <= 0xFFEF)    # Fullwidth Forms
+    )
+
+
+def _detect_language(text: str) -> tuple[str, dict]:
+    """Detect primary language and return language mix ratios.
+
+    Returns: (primary_lang, {"zh": ratio, "en": ratio})
+    """
+    if not text:
+        return "en", {"zh": 0.0, "en": 1.0}
+
+    total = 0
+    cjk_count = 0
+    ascii_alpha = 0
+
+    for ch in text:
+        if ch.isspace() or ch in '.,;:!?()[]{}"\'-/\\|@#$%^&*+=~`<>':
+            continue
+        total += 1
+        if _is_cjk(ch):
+            cjk_count += 1
+        elif ch.isascii() and ch.isalpha():
+            ascii_alpha += 1
+
+    if total == 0:
+        return "en", {"zh": 0.0, "en": 1.0}
+
+    zh_ratio = cjk_count / total
+    en_ratio = ascii_alpha / total
+
+    primary = "zh" if zh_ratio > 0.3 else "en"
+    return primary, {"zh": round(zh_ratio, 3), "en": round(en_ratio, 3)}
+
+
+# ── Keyword extraction ──────────────────────────────────────
+
+# Common stop words to filter out
+_EN_STOP = {
+    "the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
+    "have", "has", "had", "do", "does", "did", "will", "would", "could",
+    "should", "may", "might", "can", "shall", "to", "of", "in", "for",
+    "on", "with", "at", "by", "from", "as", "into", "through", "during",
+    "before", "after", "above", "below", "and", "but", "or", "nor", "not",
+    "so", "yet", "both", "either", "neither", "each", "every", "all",
+    "any", "few", "more", "most", "other", "some", "such", "no", "only",
+    "own", "same", "than", "too", "very", "just", "because", "if", "when",
+    "then", "that", "this", "these", "those", "it", "its", "i", "me", "my",
+    "we", "our", "you", "your", "he", "him", "his", "she", "her", "they",
+    "them", "their", "what", "which", "who", "whom", "how", "where", "why",
+    "about", "up", "out", "over", "also", "like", "need", "get", "use",
+    "make", "know", "think", "want", "see", "look", "find", "give", "tell",
+    "try", "let", "put", "take", "come", "go", "work", "call", "keep",
+    "here", "there", "now", "new", "one", "two", "well", "way", "even",
+    "back", "still", "much", "many", "right", "while", "file", "code",
+    "please", "help", "thanks", "thank", "yes", "no", "ok", "okay",
+}
+
+_ZH_STOP = {
+    "的", "了", "在", "是", "我", "有", "和", "就", "不", "人",
+    "都", "一", "一个", "上", "也", "很", "到", "说", "要", "去",
+    "你", "会", "着", "没有", "看", "好", "自己", "这", "他", "她",
+    "吗", "吧", "呢", "啊", "哦", "嗯", "那", "但", "还", "把",
+    "被", "跟", "从", "对", "让", "又", "用", "可以", "能", "给",
+    "做", "下", "以", "里", "去", "过", "么", "什么", "怎么",
+    "这个", "那个", "一下", "然后", "比较", "现在", "已经",
+}
+
+
+def _extract_keywords_en(text: str, max_keywords: int = 100) -> dict:
+    """Extract English keywords with frequency."""
+    words = re.findall(r'[a-zA-Z][a-zA-Z0-9_-]{2,}', text.lower())
+    counter = Counter(w for w in words if w not in _EN_STOP and len(w) > 2)
+    return dict(counter.most_common(max_keywords))
+
+
+def _extract_keywords_zh(text: str, max_keywords: int = 100) -> dict:
+    """Extract Chinese keywords (2-4 char phrases) with frequency."""
+    # Simple n-gram extraction for Chinese (no external dependencies)
+    keywords = Counter()
+
+    # Extract 2-4 character CJK sequences
+    cjk_chunks = re.findall(r'[\u4e00-\u9fff]{2,6}', text)
+    for chunk in cjk_chunks:
+        # Generate 2-4 char n-grams
+        for n in [2, 3, 4]:
+            for i in range(len(chunk) - n + 1):
+                gram = chunk[i:i+n]
+                if gram not in _ZH_STOP:
+                    keywords[gram] += 1
+
+    return dict(keywords.most_common(max_keywords))
+
+
+# ── HistoryExtractor ──────────────────────────────────────
+
+class HistoryExtractor:
+    """Scan history.jsonl for project distribution, keywords, and language."""
+
+    def __init__(self, claude_dir: Path):
+        self.claude_dir = claude_dir
+        self.history_file = claude_dir / "history.jsonl"
+
+    def extract(self) -> dict:
+        """Stream-parse history.jsonl and extract signals.
+
+        Returns dict with:
+            project_distribution, topic_keywords, language_stats,
+            temporal_patterns, total_messages, date_range
+        """
+        result = {
+            "project_distribution": Counter(),
+            "total_messages": 0,
+            "all_user_text": [],
+            "timestamps": [],
+        }
+
+        if not self.history_file.exists():
+            return self._finalize(result)
+
+        try:
+            with open(self.history_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        self._process_entry(entry, result)
+                    except json.JSONDecodeError:
+                        continue
+        except IOError:
+            pass
+
+        return self._finalize(result)
+
+    def _process_entry(self, entry: dict, result: dict):
+        """Process a single history.jsonl entry."""
+        result["total_messages"] += 1
+
+        # Extract project path
+        project = entry.get("project", entry.get("cwd", ""))
+        if project:
+            # Normalize: use last 2 path components
+            parts = Path(project).parts
+            if len(parts) >= 2:
+                project_key = "/".join(parts[-2:])
+            else:
+                project_key = str(project)
+            result["project_distribution"][project_key] += 1
+
+        # Extract user text for keyword analysis (sample every 3rd for perf)
+        if result["total_messages"] % 3 == 0:
+            text = ""
+            # Real Claude Code history.jsonl uses "display" field
+            if isinstance(entry.get("display"), str):
+                text = entry["display"]
+            elif isinstance(entry.get("message"), str):
+                text = entry["message"]
+            elif isinstance(entry.get("message"), dict):
+                # Nested format: {"message": {"content": "..."}}
+                msg = entry["message"]
+                if isinstance(msg.get("content"), str):
+                    text = msg["content"]
+                elif isinstance(msg.get("content"), list):
+                    text = " ".join(
+                        b.get("text", "") if isinstance(b, dict) else str(b)
+                        for b in msg["content"]
+                    )
+            elif isinstance(entry.get("content"), str):
+                text = entry["content"]
+            elif isinstance(entry.get("query"), str):
+                text = entry["query"]
+
+            if text and len(text) > 5:
+                result["all_user_text"].append(text[:500])
+
+        # Extract timestamps (can be ISO string or Unix ms integer)
+        ts = entry.get("timestamp", entry.get("created_at", ""))
+        if ts:
+            if isinstance(ts, (int, float)):
+                # Unix milliseconds → ISO string
+                try:
+                    dt = datetime.fromtimestamp(ts / 1000 if ts > 1e12 else ts)
+                    result["timestamps"].append(dt.isoformat())
+                except (ValueError, OSError):
+                    pass
+            elif isinstance(ts, str) and ts:
+                result["timestamps"].append(ts)
+
+    def _finalize(self, result: dict) -> dict:
+        """Compute derived statistics."""
+        all_text = " ".join(result["all_user_text"])
+
+        # Language detection
+        primary_lang, language_mix = _detect_language(all_text)
+
+        # Keyword extraction
+        if primary_lang == "zh":
+            topic_keywords = _extract_keywords_zh(all_text)
+        else:
+            topic_keywords = _extract_keywords_en(all_text)
+
+        # Date range
+        date_range = {}
+        if result["timestamps"]:
+            sorted_ts = sorted(result["timestamps"])
+            date_range = {
+                "earliest": str(sorted_ts[0])[:19],
+                "latest": str(sorted_ts[-1])[:19],
+            }
+
+        # Temporal patterns
+        temporal = {}
+        if result["timestamps"]:
+            hours = Counter()
+            for ts in result["timestamps"]:
+                try:
+                    ts_str = str(ts)
+                    dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                    hours[dt.hour] += 1
+                except (ValueError, AttributeError, TypeError):
+                    continue
+            if hours:
+                peak_hour = hours.most_common(1)[0][0]
+                temporal["peak_hour"] = peak_hour
+                temporal["hour_distribution"] = dict(hours.most_common(6))
+
+        return {
+            "project_distribution": dict(result["project_distribution"].most_common(30)),
+            "topic_keywords": topic_keywords,
+            "detected_language": primary_lang,
+            "language_mix": language_mix,
+            "total_messages": result["total_messages"],
+            "date_range": date_range,
+            "temporal_patterns": temporal,
+        }
+
+
+# ── TranscriptSampler ──────────────────────────────────────
+
+class TranscriptSampler:
+    """Sample session JSONL files for deep analysis."""
+
+    def __init__(self, claude_dir: Path, max_sessions: int = 50):
+        self.claude_dir = claude_dir
+        self.projects_dir = claude_dir / "projects"
+        self.max_sessions = max_sessions
+
+    def sample(self) -> dict:
+        """Sample session transcripts and extract representative messages.
+
+        Returns dict with:
+            user_message_samples, avg_message_length,
+            sessions_sampled, sessions_total, sampled_messages
+        """
+        if not self.projects_dir.exists():
+            return {
+                "user_message_samples": [],
+                "avg_message_length": 0.0,
+                "sessions_sampled": 0,
+                "sessions_total": 0,
+                "sampled_messages": [],
+            }
+
+        # Find all JSONL session files
+        all_sessions = []
+        for jsonl_file in self.projects_dir.rglob("*.jsonl"):
+            try:
+                size = jsonl_file.stat().st_size
+                if size < 200:  # Skip tiny files
+                    continue
+                all_sessions.append((jsonl_file, size))
+            except OSError:
+                continue
+
+        sessions_total = len(all_sessions)
+
+        # Sampling strategy: top 30 by size + random 20 for coverage
+        all_sessions.sort(key=lambda x: x[1], reverse=True)
+
+        selected = []
+        seen_projects = set()
+
+        # Top 30 largest
+        for path, size in all_sessions[:30]:
+            selected.append(path)
+            project_key = str(path.parent.name)
+            seen_projects.add(project_key)
+
+        # Per-project random sampling for coverage
+        import random
+        random.seed(42)  # Reproducible sampling
+        project_files = {}
+        for path, size in all_sessions[30:]:
+            project_key = str(path.parent.name)
+            if project_key not in project_files:
+                project_files[project_key] = []
+            project_files[project_key].append(path)
+
+        for project_key, files in project_files.items():
+            sample = random.sample(files, min(5, len(files)))
+            selected.extend(sample)
+
+        # Limit total
+        selected = selected[:self.max_sessions]
+
+        # Parse selected sessions
+        all_user_messages = []
+        all_messages_for_analysis = []
+        total_length = 0
+        msg_count = 0
+
+        for session_path in selected:
+            messages = self._parse_session(session_path)
+            if len(messages) < 5:  # Skip <5 turn micro-sessions
+                continue
+
+            # Collect user messages
+            user_msgs = [m for m in messages if m["role"] == "user" and m["content"].strip()]
+            if not user_msgs:
+                continue
+
+            # First 3 + last 3 user messages (intent + conclusion)
+            samples = user_msgs[:3] + user_msgs[-3:]
+            for m in samples:
+                text = m["content"].strip()
+                if len(text) > 300:
+                    text = text[:300] + "..."
+                all_user_messages.append(text)
+                total_length += len(m["content"])
+                msg_count += 1
+
+            # Keep full messages for learning extraction
+            all_messages_for_analysis.append(messages)
+
+        # Deduplicate and limit samples
+        seen = set()
+        unique_samples = []
+        for msg in all_user_messages:
+            key = msg[:80]
+            if key not in seen:
+                seen.add(key)
+                unique_samples.append(msg)
+
+        avg_len = total_length / msg_count if msg_count > 0 else 0.0
+
+        return {
+            "user_message_samples": unique_samples[:30],
+            "avg_message_length": avg_len,
+            "sessions_sampled": len(selected),
+            "sessions_total": sessions_total,
+            "sampled_messages": all_messages_for_analysis,
+        }
+
+    def _parse_session(self, path: Path) -> list[dict]:
+        """Parse a session JSONL file into messages.
+
+        Reuses logic from core/hooks/lib/transcript.py but is self-contained
+        to avoid import path issues.
+        """
+        messages = []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        msg = self._extract_message(entry)
+                        if msg:
+                            messages.append(msg)
+                    except json.JSONDecodeError:
+                        continue
+        except IOError:
+            pass
+        return messages
+
+    def _extract_message(self, entry: dict) -> Optional[dict]:
+        """Extract a message from a JSONL entry."""
+        role = None
+        content = ""
+        timestamp = entry.get("timestamp", "")
+
+        if "type" in entry:
+            type_ = entry["type"]
+            if type_ in ("human", "user"):
+                role = "user"
+            elif type_ == "assistant":
+                role = "assistant"
+            else:
+                return None
+            msg = entry.get("message", entry)
+            content = self._extract_content(msg)
+        elif "role" in entry:
+            role = "user" if entry["role"] in ("human", "user") else entry["role"]
+            content = self._extract_content(entry)
+
+        if not role or not content:
+            return None
+
+        return {"role": role, "content": content, "timestamp": timestamp}
+
+    def _extract_content(self, msg: dict) -> str:
+        """Extract text content from a message object."""
+        if isinstance(msg.get("content"), str):
+            return msg["content"]
+
+        if isinstance(msg.get("content"), list):
+            parts = []
+            for block in msg["content"]:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict):
+                    if block.get("type") == "text":
+                        parts.append(block.get("text", ""))
+            return "\n".join(parts)
+
+        if isinstance(msg.get("message"), dict):
+            return self._extract_content(msg["message"])
+
+        return ""
+
+
+# ── LearningExtractor ──────────────────────────────────────
+
+class LearningExtractor:
+    """Extract learning signals from sampled session messages.
+
+    Uses the same 5 heuristics as transcript_analysis.py but self-contained.
+    """
+
+    # Bilingual patterns for learning signal detection
+    CORRECTION_PATTERNS = [
+        # Chinese
+        r"不是这样", r"理解不对", r"我的意思是", r"没有让你",
+        r"重新来", r"你误解了", r"不是我要的",
+        r"(?:你|这)(?:搞|弄|理解)错了", r"(?:不对|错了)[，。]",
+        # English
+        r"that's not (?:what|how)", r"you misunderst",
+        r"what I (?:meant|mean) (?:is|was)", r"start over",
+        r"you (?:got|have) (?:it|that) wrong",
+    ]
+
+    LESSON_PATTERNS = [
+        # Chinese
+        r"(?:这次|这个)?(?:经验|教训)(?:是|就是)[：:]",
+        r"以后(?:一定要|必须|记得|要|应该)(?:先|注意)",
+        r"踩(?:了个|了一个)?坑",
+        r"下次(?:要|应该|记得|注意)",
+        r"(?:关键|重要)(?:的)?(?:发现|认知|理解)(?:是|就是)",
+        # English
+        r"(?:the )?(?:lesson|takeaway|learning)(?: here)? (?:is|was)",
+        r"(?:from now on|going forward|always).+(?:make sure|remember)",
+        r"(?:hit a (?:gotcha|pitfall|trap))",
+        r"next time.+(?:should|need to|remember to)",
+    ]
+
+    FRAMEWORK_PATTERNS = [
+        # Chinese
+        r"(?:原则|法则|规则)[：:]", r"方法论[：:]",
+        r"正确的流程[：:]", r"反模式[：:]",
+        # English
+        r"(?:principles?|rules?|guidelines?)\s*[:：]",
+        r"(?:methodology|framework)\s*[:：]",
+        r"(?:the )?(?:correct|right) (?:process|workflow)\s*[:：]",
+    ]
+
+    RETRY_PATTERNS = [
+        # Chinese
+        r"重新", r"再来", r"改一下", r"不行", r"重做",
+        # English
+        r"redo|start over|try again", r"one more time",
+        r"that (?:doesn't|does not) work",
+    ]
+
+    def extract(self, all_session_messages: list[list[dict]]) -> list[dict]:
+        """Analyze sampled sessions for learning signals.
+
+        Args:
+            all_session_messages: List of session message lists.
+
+        Returns:
+            List of learning candidate dicts.
+        """
+        candidates = []
+
+        for messages in all_session_messages:
+            if len(messages) < 3:
+                continue
+
+            candidates.extend(self._detect_corrections(messages))
+            candidates.extend(self._detect_lessons(messages))
+            candidates.extend(self._detect_frameworks(messages))
+            candidates.extend(self._detect_retries(messages))
+
+        # Deduplicate by summary
+        seen = set()
+        unique = []
+        for c in candidates:
+            key = c.get("summary", "")[:60]
+            if key not in seen:
+                seen.add(key)
+                unique.append(c)
+
+        # Keep only high/medium confidence, limit total
+        filtered = [c for c in unique if c.get("confidence") in ("high", "medium")]
+        return filtered[:30]
+
+    def _detect_corrections(self, messages: list[dict]) -> list[dict]:
+        results = []
+        for i, m in enumerate(messages):
+            if m["role"] != "user":
+                continue
+            content = m.get("content", "")
+            for pattern in self.CORRECTION_PATTERNS:
+                if re.search(pattern, content):
+                    # Check there's a preceding and following assistant message
+                    has_prev = any(msg["role"] == "assistant" for msg in messages[:i])
+                    has_next = any(msg["role"] == "assistant" for msg in messages[i+1:])
+                    if has_prev and has_next:
+                        next_asst = ""
+                        for msg in messages[i+1:]:
+                            if msg["role"] == "assistant":
+                                next_asst = msg.get("content", "")[:100]
+                                break
+                        results.append({
+                            "type": "correction_sequence",
+                            "summary": f"User corrected: {content[:80]}",
+                            "confidence": "high",
+                            "evidence": f"{content[:80]} → {next_asst[:80]}",
+                        })
+                        break
+            if len(results) >= 3:
+                break
+        return results
+
+    def _detect_lessons(self, messages: list[dict]) -> list[dict]:
+        results = []
+        for m in messages:
+            if m["role"] != "assistant":
+                continue
+            content = m.get("content", "")
+            for pattern in self.LESSON_PATTERNS:
+                match = re.search(pattern, content)
+                if match:
+                    # Extract context around the match
+                    start = max(0, content.rfind("\n", 0, match.start()))
+                    end = content.find("\n", match.end())
+                    if end == -1:
+                        end = min(len(content), match.end() + 100)
+                    context = content[start:end].strip()[:150]
+                    results.append({
+                        "type": "explicit_lesson",
+                        "summary": context,
+                        "confidence": "high",
+                        "evidence": context,
+                    })
+                    break
+            if len(results) >= 5:
+                break
+        return results
+
+    def _detect_frameworks(self, messages: list[dict]) -> list[dict]:
+        results = []
+        numbered_pattern = re.compile(
+            r"(?:^|\n)\s*(?:\d+[\.\)、]|[一二三四五六七八九十]+[、.])\s*.{5,}"
+        )
+        for m in messages:
+            if m["role"] != "assistant":
+                continue
+            content = m.get("content", "")
+            has_signal = any(re.search(p, content) for p in self.FRAMEWORK_PATTERNS)
+            if not has_signal:
+                continue
+            numbered_items = numbered_pattern.findall(content)
+            if len(numbered_items) >= 3:
+                title = ""
+                for p in self.FRAMEWORK_PATTERNS:
+                    match = re.search(p, content)
+                    if match:
+                        line_start = content.rfind("\n", 0, match.start()) + 1
+                        line_end = content.find("\n", match.end())
+                        if line_end == -1:
+                            line_end = len(content)
+                        title = content[line_start:line_end].strip()[:80]
+                        break
+                results.append({
+                    "type": "framework_creation",
+                    "summary": f"Framework: {title}",
+                    "confidence": "medium",
+                    "evidence": f"{title} ({len(numbered_items)} items)",
+                })
+            if len(results) >= 2:
+                break
+        return results
+
+    def _detect_retries(self, messages: list[dict]) -> list[dict]:
+        retry_count = 0
+        for m in messages:
+            if m["role"] != "user":
+                continue
+            content = m.get("content", "")
+            if any(re.search(p, content) for p in self.RETRY_PATTERNS):
+                retry_count += 1
+
+        if retry_count >= 2:
+            return [{
+                "type": "retry_pattern",
+                "summary": f"User requested retry {retry_count} times",
+                "confidence": "medium",
+                "evidence": f"Retry signals detected {retry_count} times in session",
+            }]
+        return []
+
+
+# ── PlanExtractor ──────────────────────────────────────────
+
+class PlanExtractor:
+    """Extract work themes from ~/.claude/plans/"""
+
+    def __init__(self, claude_dir: Path):
+        self.plans_dir = claude_dir / "plans"
+
+    def extract(self) -> list[str]:
+        """Extract plan titles and first paragraphs."""
+        if not self.plans_dir.exists():
+            return []
+
+        summaries = []
+        for plan_file in sorted(self.plans_dir.glob("*.md"), reverse=True)[:20]:
+            try:
+                with open(plan_file, "r", encoding="utf-8") as f:
+                    lines = []
+                    for i, line in enumerate(f):
+                        lines.append(line.rstrip())
+                        if i >= 5:  # Read first 6 lines
+                            break
+
+                title = ""
+                for line in lines:
+                    stripped = line.strip()
+                    if stripped.startswith("# "):
+                        title = stripped[2:].strip()
+                        break
+                    elif stripped and not stripped.startswith("---"):
+                        title = stripped[:80]
+                        break
+
+                if title:
+                    summaries.append(title)
+            except IOError:
+                continue
+
+        return summaries
+
+
+# ── StatsExtractor ──────────────────────────────────────────
+
+class StatsExtractor:
+    """Parse stats-cache.json for usage patterns."""
+
+    def __init__(self, claude_dir: Path):
+        self.stats_file = claude_dir / "statsig" / "statsig.cache"
+        self.alt_stats = claude_dir / "stats-cache.json"
+
+    def extract(self) -> dict:
+        """Extract usage statistics."""
+        stats = {}
+
+        # Try stats-cache.json first
+        for path in [self.alt_stats, self.stats_file]:
+            if not path.exists():
+                continue
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    # Extract relevant metrics
+                    if "daily_active" in data:
+                        stats["daily_active_days"] = len(data["daily_active"])
+                    if "total_sessions" in data:
+                        stats["total_sessions"] = data["total_sessions"]
+                    if "total_messages" in data:
+                        stats["total_messages"] = data["total_messages"]
+                    # If it has generic keys, just take the first few
+                    if not stats:
+                        for k, v in list(data.items())[:5]:
+                            if isinstance(v, (int, float, str)):
+                                stats[k] = v
+                    break
+            except (json.JSONDecodeError, IOError):
+                continue
+
+        return stats
+
+
+# ── Active Projects ──────────────────────────────────────────
+
+def detect_active_projects(claude_dir: Path, days: int = 14) -> list[str]:
+    """Detect recently active projects by checking file modification times."""
+    projects_dir = claude_dir / "projects"
+    if not projects_dir.exists():
+        return []
+
+    cutoff = datetime.now() - timedelta(days=days)
+    active = {}
+
+    for jsonl_file in projects_dir.rglob("*.jsonl"):
+        try:
+            mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime)
+            if mtime > cutoff:
+                # Use parent dir name as project identifier
+                project_name = jsonl_file.parent.name
+                if project_name not in active or mtime > active[project_name]:
+                    active[project_name] = mtime
+        except OSError:
+            continue
+
+    # Sort by recency
+    sorted_projects = sorted(active.items(), key=lambda x: x[1], reverse=True)
+    return [name for name, _ in sorted_projects[:10]]
+
+
+# ── Main extraction orchestrator ──────────────────────────
+
+def run_extraction(
+    claude_dir: Optional[Path] = None,
+    install_dir: Optional[Path] = None,
+    max_sessions: int = 50,
+) -> EvidenceBundle:
+    """Run all Phase 1 extractors and return an EvidenceBundle.
+
+    Args:
+        claude_dir: Path to ~/.claude (default: ~/.claude)
+        install_dir: Path to PMS install directory (for user_name from config.json)
+        max_sessions: Max sessions to sample
+
+    Returns:
+        Populated EvidenceBundle
+    """
+    if claude_dir is None:
+        claude_dir = Path.home() / ".claude"
+
+    bundle = EvidenceBundle()
+
+    # Try to read user name from install dir config
+    if install_dir:
+        config_file = install_dir / "config.json"
+        if config_file.exists():
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    config = json.load(f)
+                bundle.user_name = config.get("user", {}).get("name", "")
+            except (json.JSONDecodeError, IOError):
+                pass
+
+    # 1. History extraction
+    print("  [1/5] Scanning history.jsonl...")
+    history = HistoryExtractor(claude_dir)
+    history_data = history.extract()
+
+    bundle.project_distribution = history_data["project_distribution"]
+    bundle.topic_keywords = history_data["topic_keywords"]
+    bundle.detected_language = history_data["detected_language"]
+    bundle.language_mix = history_data["language_mix"]
+    bundle.total_messages = history_data["total_messages"]
+    bundle.date_range = history_data["date_range"]
+    bundle.temporal_patterns = history_data["temporal_patterns"]
+
+    print(f"    Found {bundle.total_messages} messages, language: {bundle.detected_language}")
+
+    # 2. Transcript sampling
+    print("  [2/5] Sampling session transcripts...")
+    sampler = TranscriptSampler(claude_dir, max_sessions=max_sessions)
+    sample_data = sampler.sample()
+
+    bundle.user_message_samples = sample_data["user_message_samples"]
+    bundle.avg_message_length = sample_data["avg_message_length"]
+    bundle.sessions_sampled = sample_data["sessions_sampled"]
+    bundle.sessions_total = sample_data["sessions_total"]
+
+    print(f"    Sampled {bundle.sessions_sampled} / {bundle.sessions_total} sessions")
+
+    # 3. Learning extraction
+    print("  [3/5] Extracting learning signals...")
+    learner = LearningExtractor()
+    bundle.learning_candidates = learner.extract(sample_data.get("sampled_messages", []))
+    print(f"    Found {len(bundle.learning_candidates)} learning candidates")
+
+    # 4. Plan extraction
+    print("  [4/5] Scanning plan files...")
+    plans = PlanExtractor(claude_dir)
+    bundle.plan_summaries = plans.extract()
+    print(f"    Found {len(bundle.plan_summaries)} plan summaries")
+
+    # 5. Stats + active projects
+    print("  [5/5] Reading usage stats...")
+    stats = StatsExtractor(claude_dir)
+    bundle.usage_stats = stats.extract()
+    bundle.active_projects = detect_active_projects(claude_dir)
+    print(f"    Active projects (recent 2 weeks): {len(bundle.active_projects)}")
+
+    return bundle

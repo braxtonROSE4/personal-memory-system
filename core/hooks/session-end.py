@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """
-SessionEnd Hook: 会话摘要 + 经验提取 + 索引同步
+SessionEnd Hook: Session summary + learning extraction + index sync
 
-触发时机：每次 Claude Code 会话结束
-功能：
-1. 记录会话结束时间到 state.json
-2. 维护最近会话记录（最多保留 20 条）
-3. 生成结构化会话摘要 MD（写入 .claude/memory/sessions/）
-4. 从 on-stop 检测到的 learning_candidates 生成 pending-learnings
-5. 清理 current-work.json
-6. 触发后台索引增量同步
+Trigger: Every Claude Code session end
+Functions:
+1. Record session end time to state.json
+2. Maintain recent session records (max 20)
+3. Generate structured session summary MD (write to .claude/memory/sessions/)
+4. Extract pending-learnings from on-stop learning_candidates
+5. Clean up current-work.json
+6. Trigger background index incremental sync
 """
 from __future__ import annotations
 import sys
 import os
+import re
 import subprocess
 from pathlib import Path
 from datetime import datetime
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -24,40 +26,57 @@ from lib.hook_utils import (
     PROJECT_DIR, SESSIONS_DIR, CURRENT_WORK_FILE, PENDING_LEARNINGS_FILE,
     INDEX_SYNC_LOG,
     read_stdin, output_result, fail_open,
-    load_json, save_json, load_state, save_state,
+    load_json, save_json, load_state, save_state, get_language,
 )
 from lib.transcript import (
     parse_transcript, count_turns,
     extract_user_requests, extract_assistant_outputs,
     get_recent_turns,
 )
+from lib.messages import msg
 
 
-def detect_domain(text: str) -> str:
-    """从对话内容推断领域"""
-    if "PRD" in text or "产品" in text or "功能设计" in text:
-        return "PRD"
-    elif "增长" in text or "获客" in text or "SEO" in text or "KOL" in text:
-        return "增长"
-    elif "写作" in text or "文章" in text or "内容" in text:
-        return "内容"
-    return "通用"
+# Domain detection keywords (bilingual)
+DOMAIN_KEYWORDS_ZH = {
+    "PRD": {"PRD": 3, "产品设计": 2, "功能设计": 2, "产品": 1},
+    "增长": {"增长": 3, "获客": 3, "SEO": 3, "KOL": 3, "留存": 2, "转化": 2},
+    "内容": {"写作": 2, "文章": 2, "内容": 1},
+}
+
+DOMAIN_KEYWORDS_EN = {
+    "Product/PRD": {"PRD": 3, "product design": 2, "feature design": 2, "product": 1},
+    "Growth": {"growth": 3, "acquisition": 3, "SEO": 3, "KOL": 3, "retention": 2, "conversion": 2},
+    "Content": {"writing": 2, "article": 2, "content": 1},
+}
+
+
+def detect_domain(text: str, lang: str = "en") -> str:
+    """Detect domain from conversation content (weighted scoring)."""
+    keywords_map = DOMAIN_KEYWORDS_ZH if lang == "zh" else DOMAIN_KEYWORDS_EN
+    scores = {}
+    text_lower = text.lower()
+    for domain, keywords in keywords_map.items():
+        score = sum(weight for kw, weight in keywords.items() if kw.lower() in text_lower)
+        if score > 0:
+            scores[domain] = score
+    if not scores:
+        return msg("domain_general", lang)
+    return max(scores, key=scores.get)
 
 
 def extract_decisions(transcript_path: str) -> list[str]:
-    """从 assistant 消息中提取关键决策"""
-    import re
+    """Extract key decisions from assistant messages."""
     messages = parse_transcript(transcript_path)
     decisions = []
-    pattern = re.compile(r"(?:决定|确定|选择|采用)(.{5,80})")
+    # Bilingual decision patterns
+    pattern = re.compile(r"(?:决定|确定|选择|采用|decided|chose|selected|adopted)(.{5,80})")
 
     for m in messages:
         if m["role"] != "assistant":
             continue
         for match in pattern.finditer(m["content"]):
             decision = match.group(0).strip()
-            # 去掉尾部标点
-            decision = decision.rstrip("。！？，、")
+            decision = decision.rstrip("。！？，、.!?,")
             if decision and decision not in decisions:
                 decisions.append(decision)
                 if len(decisions) >= 5:
@@ -66,15 +85,15 @@ def extract_decisions(transcript_path: str) -> list[str]:
 
 
 def extract_next_steps(transcript_path: str) -> list[str]:
-    """从最后几轮对话中提取待办/下一步"""
-    import re
+    """Extract TODOs / next steps from recent conversation."""
     recent = get_recent_turns(transcript_path, n=3)
     steps = []
-    pattern = re.compile(r"(?:下一步|接下来|待办|TODO|还需要)[:：]?\s*(.{5,100})")
+    # Bilingual next-step patterns
+    pattern = re.compile(r"(?:下一步|接下来|待办|TODO|还需要|next step|next up|to do)[:：]?\s*(.{5,100})")
 
     for m in recent:
         for match in pattern.finditer(m.get("content", "")):
-            step = match.group(1).strip().rstrip("。！？，、")
+            step = match.group(1).strip().rstrip("。！？，、.!?,")
             if step and step not in steps:
                 steps.append(step)
                 if len(steps) >= 5:
@@ -82,8 +101,80 @@ def extract_next_steps(transcript_path: str) -> list[str]:
     return steps
 
 
-def generate_session_summary(transcript_path: str, hook_input: dict) -> str | None:
-    """生成结构化会话摘要 MD（增强版：含领域/决策/待办/文件变更）"""
+def extract_agent_summary(transcript_path: str) -> Optional[dict]:
+    """Extract structured summary from agent's ---session-summary--- block.
+
+    Searches the last 5 assistant messages in reverse order for a summary block.
+    Field names are always English (machine-parsed protocol).
+
+    Returns: dict with keys {domain, task, decisions, todos} or None.
+    """
+    if not transcript_path:
+        return None
+
+    try:
+        recent = get_recent_turns(transcript_path, n=5)
+    except Exception:
+        return None
+
+    assistant_msgs = [m for m in recent if m.get("role") == "assistant"]
+    if not assistant_msgs:
+        return None
+
+    # Search in reverse (most recent first)
+    for m in reversed(assistant_msgs):
+        content = m.get("content", "")
+        # Match the summary block
+        match = re.search(
+            r'---session-summary---\s*\n(.*?)---end-summary---',
+            content, re.DOTALL
+        )
+        if not match:
+            continue
+
+        block = match.group(1)
+        result = {}
+
+        # Parse field names (English only — template always uses English keys)
+        for line in block.split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+
+            m_field = re.match(r'Domain\s*[:：]\s*(.+)', line, re.IGNORECASE)
+            if m_field:
+                result["domain"] = m_field.group(1).strip()
+                continue
+
+            m_field = re.match(r'Task\s*[:：]\s*(.+)', line, re.IGNORECASE)
+            if m_field:
+                result["task"] = m_field.group(1).strip()
+                continue
+
+            m_field = re.match(r'Decisions\s*[:：]\s*(.+)', line, re.IGNORECASE)
+            if m_field:
+                result["decisions"] = m_field.group(1).strip()
+                continue
+
+            m_field = re.match(r'TODOs\s*[:：]\s*(.+)', line, re.IGNORECASE)
+            if m_field:
+                result["todos"] = m_field.group(1).strip()
+                continue
+
+        # Only return if at least one field was populated
+        if result:
+            return result
+
+    return None
+
+
+def generate_session_summary(transcript_path: str, hook_input: dict, lang: str = "en") -> Optional[str]:
+    """Generate structured session summary MD.
+
+    Dual-path strategy:
+    1. Try extract_agent_summary() for high-quality Agent-produced summary
+    2. Fall back to regex-based extraction (degraded) if Agent summary not found
+    """
     if not transcript_path:
         return None
 
@@ -91,114 +182,202 @@ def generate_session_summary(transcript_path: str, hook_input: dict) -> str | No
     if turns < 1:
         return None
 
+    now = datetime.now()
+    work_data = load_json(CURRENT_WORK_FILE)
+
+    # Path 1: Try Agent summary
+    agent_summary = extract_agent_summary(transcript_path)
+    if agent_summary:
+        return _build_summary_from_agent(
+            agent_summary, turns, hook_input, work_data,
+            transcript_path, now, lang
+        )
+
+    # Path 2: Degraded — regex extraction
+    return _build_summary_degraded(
+        transcript_path, turns, hook_input, work_data, now, lang
+    )
+
+
+def _build_summary_from_agent(
+    agent_summary: dict, turns: int, hook_input: dict,
+    work_data: dict, transcript_path: str,
+    now: datetime, lang: str,
+) -> str:
+    """Build session summary from Agent-provided structured data."""
+    domain = agent_summary.get("domain", msg("domain_general", lang))
+
+    parts = [
+        msg("summary_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
+        "",
+        msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
+        msg("summary_turns", lang, turns=turns),
+        msg("summary_reason", lang, reason=hook_input.get('reason', 'unknown')),
+        msg("summary_domain", lang, domain=domain),
+        "",
+    ]
+
+    # Task
+    task = agent_summary.get("task", "")
+    parts.append(msg("summary_user_requests", lang))
+    parts.append("")
+    if task:
+        parts.append(f"1. {task}")
+    else:
+        user_requests = extract_user_requests(transcript_path, max_count=5)
+        for i, req in enumerate(user_requests, 1):
+            parts.append(f"{i}. {req}")
+
+    # Decisions
+    decisions_text = agent_summary.get("decisions", "")
+    parts.extend(["", msg("summary_decisions", lang), ""])
+    if decisions_text:
+        parts.append(f"- {decisions_text}")
+    else:
+        parts.append(msg("summary_no_decisions", lang))
+
+    # Modified files
+    files_changed = work_data.get("files_changed", [])
+    parts.extend(["", msg("summary_files", lang), ""])
+    if files_changed:
+        for f in files_changed[:15]:
+            parts.append(f"- {f}")
+    else:
+        parts.append(msg("summary_no_files", lang))
+
+    # TODOs
+    todos_text = agent_summary.get("todos", "")
+    parts.extend(["", msg("summary_next_steps", lang), ""])
+    if todos_text:
+        parts.append(f"- {todos_text}")
+    else:
+        parts.append(msg("summary_no_next", lang))
+
+    # Suspected learnings + closing checklist (shared with degraded path)
+    _append_learnings_and_checklist(parts, work_data, transcript_path, lang)
+
+    parts.append("")
+    return "\n".join(parts)
+
+
+def _build_summary_degraded(
+    transcript_path: str, turns: int, hook_input: dict,
+    work_data: dict, now: datetime, lang: str,
+) -> str:
+    """Build session summary via regex extraction (degraded path)."""
     user_requests = extract_user_requests(transcript_path, max_count=5)
     assistant_outputs = extract_assistant_outputs(transcript_path, last_n=3)
 
-    # 推断领域
     all_text = " ".join(user_requests)
-    domain = detect_domain(all_text)
+    domain = detect_domain(all_text, lang)
 
-    now = datetime.now()
     parts = [
-        f"# 会话摘要 — {now.strftime('%Y-%m-%d %H:%M')}",
+        msg("summary_degraded_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
         "",
-        f"- **日期**: {now.strftime('%Y-%m-%d')}",
-        f"- **消息轮数**: {turns}",
-        f"- **结束原因**: {hook_input.get('reason', 'unknown')}",
-        f"- **领域**: {domain}",
+        msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
+        msg("summary_turns", lang, turns=turns),
+        msg("summary_reason", lang, reason=hook_input.get('reason', 'unknown')),
+        msg("summary_domain", lang, domain=domain),
         "",
-        "## 用户需求",
+        msg("summary_user_requests", lang),
         "",
     ]
 
     for i, req in enumerate(user_requests, 1):
         parts.append(f"{i}. {req}")
 
-    # 关键决策
+    # Key decisions
     decisions = extract_decisions(transcript_path)
-    parts.extend(["", "## 关键决策", ""])
+    parts.extend(["", msg("summary_decisions", lang), ""])
     if decisions:
         for d in decisions:
             parts.append(f"- {d}")
     else:
-        parts.append("- （无显著决策）")
+        parts.append(msg("summary_no_decisions", lang))
 
-    # 关键产出
-    parts.extend(["", "## 关键产出", ""])
+    # Key outputs
+    parts.extend(["", msg("summary_outputs", lang), ""])
     if assistant_outputs:
         for output in assistant_outputs:
             parts.append(f"- {output}")
     else:
-        parts.append("- （无可提取的产出摘要）")
+        parts.append(msg("summary_no_outputs", lang))
 
-    # 修改文件
-    work_data = load_json(CURRENT_WORK_FILE)
+    # Modified files
     files_changed = work_data.get("files_changed", [])
-    parts.extend(["", "## 修改文件", ""])
+    parts.extend(["", msg("summary_files", lang), ""])
     if files_changed:
         for f in files_changed[:15]:
             parts.append(f"- {f}")
     else:
-        parts.append("- （无文件变更记录）")
+        parts.append(msg("summary_no_files", lang))
 
-    # 下一步/待办
+    # Next steps / TODOs
     next_steps = extract_next_steps(transcript_path)
-    parts.extend(["", "## 下一步/待办", ""])
+    parts.extend(["", msg("summary_next_steps", lang), ""])
     if next_steps:
         for step in next_steps:
             parts.append(f"- {step}")
     else:
-        parts.append("- （无明确待办）")
+        parts.append(msg("summary_no_next", lang))
 
-    # 疑似经验（始终输出，双源）
-    parts.extend(["", "## 疑似经验", ""])
+    # Suspected learnings + closing checklist
+    _append_learnings_and_checklist(parts, work_data, transcript_path, lang)
 
-    # Source 1: on-stop 模式匹配
+    parts.append("")
+    return "\n".join(parts)
+
+
+def _append_learnings_and_checklist(
+    parts: list, work_data: dict, transcript_path: str, lang: str,
+):
+    """Append suspected learnings and closing checklist sections (shared by both paths)."""
+    # Suspected learnings (always output, dual-source)
+    parts.extend(["", msg("summary_learnings", lang), ""])
+
+    # Source 1: on-stop pattern-matched candidates
     candidates = work_data.get("learning_candidates", [])
-    parts.append("### 模式匹配")
+    parts.append(msg("summary_pattern_match", lang))
     if candidates:
         for c in candidates:
             signal_type = c.get("type", "unknown")
             confidence = c.get("confidence", "?")
-            parts.append(f"- [{signal_type}][{confidence}] {c.get('text', '（空）')}")
+            parts.append(f"- [{signal_type}][{confidence}] {c.get('text', '—')}")
     else:
-        parts.append("- 本次无模式匹配信号")
+        parts.append(msg("summary_no_patterns", lang))
 
-    # Source 2: 会话结构分析
+    # Source 2: transcript structure analysis
     parts.append("")
-    parts.append("### 会话结构分析")
+    parts.append(msg("summary_transcript", lang))
     transcript_candidates = []
     if transcript_path:
         try:
             from lib.transcript_analysis import analyze_transcript_for_lessons
             all_messages = parse_transcript(transcript_path)
-            transcript_candidates = analyze_transcript_for_lessons(all_messages)
+            transcript_candidates = analyze_transcript_for_lessons(all_messages, lang)
         except Exception:
             pass
 
     if transcript_candidates:
         for tc in transcript_candidates:
             parts.append(
-                f"- [{tc['type']}][{tc['confidence']}] {tc.get('summary', '（空）')}"
+                f"- [{tc['type']}][{tc['confidence']}] {tc.get('summary', '—')}"
             )
     else:
-        parts.append("- 本次无显著会话结构信号")
+        parts.append(msg("summary_no_transcript", lang))
 
-    # 收尾检查清单
+    # Closing checklist
     has_signals = bool(candidates) or bool(transcript_candidates)
     signal_count = len(candidates) + len(transcript_candidates)
-    parts.extend(["", "## 收尾检查清单", ""])
-    parts.append(f"- {'✅' if has_signals else '❌'} 经验捕获（{signal_count} 条信号）")
+    parts.extend(["", msg("summary_checklist", lang), ""])
+    parts.append(msg("summary_check_lessons", lang, icon='✅' if has_signals else '❌', count=signal_count))
     files_changed_check = work_data.get("files_changed", [])
-    parts.append(f"- {'✅' if files_changed_check else '⚪'} 文件变更记录")
-    parts.append(f"- ⚪ 收尾协议执行")
-
-    parts.append("")
-    return "\n".join(parts)
+    parts.append(msg("summary_check_files", lang, icon='✅' if files_changed_check else '⚪'))
+    parts.append(msg("summary_check_closing", lang))
 
 
 def save_session_summary(summary: str):
-    """保存会话摘要到 .claude/memory/sessions/"""
+    """Save session summary to .claude/memory/sessions/."""
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
     filename = f"{now.strftime('%Y%m%d-%H%M')}.md"
@@ -211,13 +390,31 @@ def save_session_summary(summary: str):
         pass
 
 
-def extract_pending_learnings(transcript_path: str) -> list[dict]:
-    """从 learning_candidates 和 transcript 分析双源提取待处理经验
+def cleanup_old_sessions(keep_recent: int = 30):
+    """Remove old session summaries, keeping only the most recent ones.
 
-    Source 1: on-stop 的 pattern-matched candidates（现有逻辑）
-    Source 2: transcript_analysis 的结构分析结果（新增）
-    质量过滤：只保留 high/medium 置信度的候选。
+    Files are sorted by name (YYYYMMDD-HHMM.md format ensures chronological order).
     """
+    if not SESSIONS_DIR.exists():
+        return
+
+    try:
+        md_files = sorted(SESSIONS_DIR.glob("*.md"))
+        if len(md_files) <= keep_recent:
+            return
+
+        to_delete = md_files[:-keep_recent]
+        for f in to_delete:
+            try:
+                f.unlink()
+            except IOError:
+                pass
+    except Exception:
+        pass
+
+
+def extract_pending_learnings(transcript_path: str, lang: str = "en") -> list[dict]:
+    """Extract pending learnings from dual sources (on-stop candidates + transcript analysis)."""
     work_data = load_json(CURRENT_WORK_FILE)
 
     # Source 1: on-stop candidates
@@ -233,10 +430,10 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
         try:
             from lib.transcript_analysis import analyze_transcript_for_lessons
             all_messages = parse_transcript(transcript_path)
-            transcript_results = analyze_transcript_for_lessons(all_messages)
+            transcript_results = analyze_transcript_for_lessons(all_messages, lang)
             for tc in transcript_results:
                 if tc.get("confidence") == "low":
-                    continue  # 只保留 high/medium
+                    continue
                 all_candidates.append({
                     "type": tc["type"],
                     "match": tc.get("summary", "")[:50],
@@ -251,7 +448,7 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
     if not all_candidates:
         return []
 
-    # 质量过滤：只保留 high/medium 置信度
+    # Quality filter: only high/medium confidence
     quality_candidates = [
         c for c in all_candidates
         if c.get("confidence", "low") in ("high", "medium")
@@ -260,7 +457,7 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
     if not quality_candidates:
         return []
 
-    # 同一 match 去重，保留最高置信度
+    # Dedup by match text
     seen_matches = {}
     confidence_rank = {"high": 2, "medium": 1, "low": 0}
     for c in quality_candidates:
@@ -270,16 +467,15 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
             seen_matches[match_key] = c
     quality_candidates = list(seen_matches.values())
 
-    # 从 transcript 获取上下文
+    # Domain detection from context
     context_msgs = get_recent_turns(transcript_path, n=5) if transcript_path else []
     context_text = " ".join(m.get("content", "") for m in context_msgs)
 
-    # 判断 domain
-    domain = "通用"
-    if "PRD" in context_text or "产品" in context_text:
-        domain = "产品/PRD"
-    elif "增长" in context_text or "获客" in context_text or "SEO" in context_text:
-        domain = "增长"
+    domain = msg("domain_general", lang)
+    if "PRD" in context_text or "产品" in context_text or "product" in context_text.lower():
+        domain = msg("domain_prd", lang)
+    elif any(kw in context_text.lower() for kw in ["增长", "获客", "SEO", "growth", "acquisition"]):
+        domain = msg("domain_growth", lang)
 
     learnings = []
     for c in quality_candidates:
@@ -291,7 +487,7 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
             "lesson": text,
             "domain": domain,
             "confidence": c.get("confidence", "medium"),
-            "source": f"会话自动提取 {datetime.now().strftime('%Y-%m-%d')}",
+            "source": msg("learning_source", lang, date=datetime.now().strftime('%Y-%m-%d')),
             "source_type": c.get("source_type", "pattern_match"),
             "keywords": c.get("keywords", []),
             "status": "pending",
@@ -305,7 +501,7 @@ def extract_pending_learnings(transcript_path: str) -> list[dict]:
 
 
 def save_pending_learnings(new_learnings: list[dict]):
-    """追加到 pending-learnings.json（带去重：子串包含则跳过）"""
+    """Append to pending-learnings.json (with dedup: substring containment → skip)."""
     existing = load_json(PENDING_LEARNINGS_FILE, [])
     if not isinstance(existing, list):
         existing = []
@@ -316,7 +512,6 @@ def save_pending_learnings(new_learnings: list[dict]):
         new_text = learning.get("lesson", "")
         if not new_text:
             continue
-        # 去重：新文本是已有的子串，或已有是新文本的子串 → 跳过
         is_dup = any(
             new_text in et or et in new_text
             for et in existing_texts
@@ -330,7 +525,7 @@ def save_pending_learnings(new_learnings: list[dict]):
 
 
 def cleanup_current_work():
-    """清理 current-work.json（正常结束时删除）"""
+    """Clean up current-work.json on normal exit."""
     try:
         if CURRENT_WORK_FILE.exists():
             CURRENT_WORK_FILE.unlink()
@@ -339,16 +534,14 @@ def cleanup_current_work():
 
 
 def trigger_index_sync():
-    """后台触发索引增量同步（非阻塞），stderr 写入日志文件"""
+    """Trigger background index incremental sync (non-blocking)."""
     indexer_path = PROJECT_DIR / ".claude" / "memory-server" / "dist" / "indexer.js"
     if not indexer_path.exists():
         return
 
     try:
-        # 确保日志目录存在
         INDEX_SYNC_LOG.parent.mkdir(parents=True, exist_ok=True)
 
-        # 日志文件超过 100 行时瘦身到最后 50 行
         if INDEX_SYNC_LOG.exists():
             try:
                 lines = INDEX_SYNC_LOG.read_text(encoding="utf-8").strip().split("\n")
@@ -374,14 +567,13 @@ def trigger_index_sync():
 
 
 def check_closing_protocol_execution(transcript_path: str, msg_count: int) -> list[str]:
-    """检查会话是否执行了收尾协议，返回缺失项列表
-
-    对 msg_count >= 4 的会话，检查 assistant 最后 3 条消息是否包含经验沉淀/总结的标志。
-    """
+    """Check if session executed closing protocol, return missing items."""
     if msg_count < 4 or not transcript_path:
         return []
 
     import re
+    lang = get_language()
+
     try:
         recent = get_recent_turns(transcript_path, n=6)
     except Exception:
@@ -396,20 +588,19 @@ def check_closing_protocol_execution(transcript_path: str, msg_count: int) -> li
 
     gaps = []
 
-    # 检查经验沉淀标志
     has_lesson_action = bool(re.search(
-        r"(?:已更新|已写入|已追加).*(?:lessons|经验|CLAUDE\.md|writing-style|preferences)",
-        combined
+        r"(?:已更新|已写入|已追加|updated|wrote|appended).*(?:lessons|经验|CLAUDE\.md|writing-style|preferences)",
+        combined, re.IGNORECASE
     ))
     has_summary = bool(re.search(
-        r"(?:本次.*(?:产出|总结|完成)|以上.*(?:就是|完成))",
-        combined
+        r"(?:本次.*(?:产出|总结|完成)|以上.*(?:就是|完成)|that's (?:everything|all)|summary|wrap(?:ping)? up)",
+        combined, re.IGNORECASE
     ))
 
     if not has_lesson_action:
-        gaps.append("未检测到经验沉淀动作")
+        gaps.append(msg("closing_no_lessons", lang))
     if not has_summary:
-        gaps.append("未检测到收尾总结")
+        gaps.append(msg("closing_no_summary", lang))
 
     return gaps
 
@@ -417,11 +608,10 @@ def check_closing_protocol_execution(transcript_path: str, msg_count: int) -> li
 def main():
     try:
         hook_input = read_stdin()
+        lang = get_language()
 
-        # 读取当前状态
         state = load_state()
 
-        # 记录会话结束
         session_record = {
             "end_time": datetime.now().isoformat(),
             "reason": hook_input.get("reason", "unknown"),
@@ -434,34 +624,28 @@ def main():
         if len(state["recent_sessions"]) > 20:
             state["recent_sessions"] = state["recent_sessions"][-20:]
 
-        # 生成会话摘要
         transcript_path = hook_input.get("transcript_path", "")
         turns = count_turns(transcript_path) if transcript_path else 0
 
-        summary = generate_session_summary(transcript_path, hook_input)
+        summary = generate_session_summary(transcript_path, hook_input, lang)
         if summary:
             save_session_summary(summary)
+            cleanup_old_sessions()
 
-        # 经验提取（transcript 分析不依赖 on-stop 候选）
         work_data = load_json(CURRENT_WORK_FILE)
         msg_count = work_data.get("message_count", 0)
         if msg_count >= 3:
-            learnings = extract_pending_learnings(transcript_path)
+            learnings = extract_pending_learnings(transcript_path, lang)
             if learnings:
                 save_pending_learnings(learnings)
 
-        # 清理 current-work.json
         cleanup_current_work()
 
-        # 收尾协议检查：记录缺失项到 state
         closing_gaps = check_closing_protocol_execution(transcript_path, msg_count)
         if closing_gaps:
             state["last_closing_gaps"] = closing_gaps
 
-        # 保存状态
         save_state(state)
-
-        # 后台触发索引同步
         trigger_index_sync()
 
         output_result(continue_=True)

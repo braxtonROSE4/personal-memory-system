@@ -3,7 +3,7 @@
   "user": {
     "name": "{{USER_NAME}}",
     "role": "{{USER_ROLE}}",
-    "language": "zh"
+    "language": "en"
   },
   "domains": {
     "Product": {
@@ -22,7 +22,9 @@
     "me_dir": "_me",
     "system_prompt_max_chars": 15000,
     "heartbeat_interval": 7,
-    "closing_warning_round": 12,
+    "closing_warning_round": 15,
+    "lesson_injection_enabled": false,
+    "mandatory_search_enabled": true,
     "embedding_model": "text-embedding-3-small"
   },
   "content_paths": [

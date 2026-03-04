@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""
+Phase 3: Safe writing — only overwrite files that are still at template defaults.
+
+Core safety mechanism: is_at_default() checks whether a file still contains
+template placeholder markers (TBD / 待补充), indicating the user hasn't edited it.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+
+# Markers that indicate a file is still at template defaults
+_DEFAULT_MARKERS_ZH = ["待补充", "TBD", "[待填写]", "[TBD]"]
+_DEFAULT_MARKERS_EN = ["TBD", "[TBD]", "待补充", "[待填写]"]
+
+
+def is_at_default(file_path: Path, threshold: int = 3) -> bool:
+    """Check if a file is still at template default values.
+
+    A file is considered "at default" if it contains >= threshold
+    occurrences of TBD/待补充 markers.
+
+    Args:
+        file_path: Path to the file to check.
+        threshold: Minimum number of default markers needed.
+
+    Returns:
+        True if the file is still at defaults (safe to overwrite).
+    """
+    if not file_path.exists():
+        return False
+
+    try:
+        content = file_path.read_text(encoding="utf-8")
+    except IOError:
+        return False
+
+    if not content.strip():
+        return True  # Empty file counts as default
+
+    count = 0
+    for marker in _DEFAULT_MARKERS_ZH + _DEFAULT_MARKERS_EN:
+        count += content.count(marker)
+
+    return count >= threshold
+
+
+def write_profile(install_dir: Path, content: str, lang: str = "en") -> dict:
+    """Write profile.md if still at default.
+
+    Returns: {"file": str, "action": "written"|"skipped"|"error", "reason": str}
+    """
+    file_path = install_dir / "_me" / "profile.md"
+    return _safe_write(file_path, content, lang, "profile.md")
+
+
+def write_style(install_dir: Path, content: str, lang: str = "en") -> dict:
+    """Write writing-style.md if still at default."""
+    file_path = install_dir / "_me" / "writing-style.md"
+    return _safe_write_style(file_path, content, lang)
+
+
+def write_preferences(install_dir: Path, content: str, lang: str = "en") -> dict:
+    """Write preferences.md if still at default."""
+    file_path = install_dir / "_me" / "preferences.md"
+    return _safe_write(file_path, content, lang, "preferences.md")
+
+
+def write_lessons(install_dir: Path, lesson_rows: str, lang: str = "en") -> dict:
+    """Append lesson rows to lessons.md if still at default.
+
+    Unlike other files, we don't replace the entire content.
+    We insert rows into the existing table structure.
+    """
+    file_path = install_dir / "_me" / "lessons.md"
+
+    if not file_path.exists():
+        return {"file": "lessons.md", "action": "skipped", "reason": "file does not exist"}
+
+    if not lesson_rows or not lesson_rows.strip():
+        return {"file": "lessons.md", "action": "skipped", "reason": "no lessons to write"}
+
+    # For lessons, check if the table already has entries (any prefix + number rows)
+    content = file_path.read_text(encoding="utf-8")
+    has_entries = bool(re.search(r'^\|\s*[A-Z]\d+', content, re.MULTILINE))
+    if has_entries:
+        return {"file": "lessons.md", "action": "skipped", "reason": "user already has lessons"}
+
+    try:
+        content = file_path.read_text(encoding="utf-8")
+
+        # Find the table header and insert rows after it
+        # Look for the divider row (|---...) and insert after it
+        lines = content.split("\n")
+        insert_idx = None
+        for i, line in enumerate(lines):
+            if re.match(r'\|\s*-+\s*\|', line):
+                insert_idx = i + 1
+                break
+
+        if insert_idx is None:
+            return {"file": "lessons.md", "action": "skipped", "reason": "table structure not found"}
+
+        # Insert lesson rows
+        new_lines = lines[:insert_idx] + lesson_rows.strip().split("\n") + lines[insert_idx:]
+        new_content = "\n".join(new_lines)
+
+        file_path.write_text(new_content, encoding="utf-8")
+
+        row_count = len(lesson_rows.strip().split("\n"))
+        return {"file": "lessons.md", "action": "written", "reason": f"added {row_count} lessons"}
+
+    except IOError as e:
+        return {"file": "lessons.md", "action": "error", "reason": str(e)}
+
+
+def _safe_write(file_path: Path, content: str, lang: str, filename: str) -> dict:
+    """Generic safe write: only write if file is at default."""
+    if not file_path.exists():
+        return {"file": filename, "action": "skipped", "reason": "file does not exist"}
+
+    if not content or not content.strip():
+        return {"file": filename, "action": "skipped", "reason": "no content to write"}
+
+    if not is_at_default(file_path):
+        return {"file": filename, "action": "skipped", "reason": "user has already edited this file"}
+
+    try:
+        # Read original to preserve header/footer structure
+        original = file_path.read_text(encoding="utf-8")
+
+        # Build complete file content preserving the template structure
+        new_content = _merge_content(original, content, lang, filename)
+
+        file_path.write_text(new_content, encoding="utf-8")
+        return {"file": filename, "action": "written", "reason": "replaced default template"}
+
+    except IOError as e:
+        return {"file": filename, "action": "error", "reason": str(e)}
+
+
+def _safe_write_style(file_path: Path, content: str, lang: str) -> dict:
+    """Safe write for writing-style.md — only replace specific sections."""
+    filename = "writing-style.md"
+
+    if not file_path.exists():
+        return {"file": filename, "action": "skipped", "reason": "file does not exist"}
+
+    if not content or not content.strip():
+        return {"file": filename, "action": "skipped", "reason": "no content to write"}
+
+    if not is_at_default(file_path):
+        return {"file": filename, "action": "skipped", "reason": "user has already edited this file"}
+
+    try:
+        original = file_path.read_text(encoding="utf-8")
+
+        # Replace the style summary
+        summary_match = re.search(
+            r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*)(.+)',
+            content,
+        )
+
+        if summary_match:
+            new_summary = summary_match.group(2).strip()
+            # Replace in original
+            original = re.sub(
+                r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*).*',
+                lambda m: m.group(1) + new_summary,
+                original,
+            )
+
+        # Replace expression preferences section
+        prefs_match = re.search(
+            r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
+            content,
+            re.DOTALL,
+        )
+        if prefs_match:
+            new_prefs = prefs_match.group(2).strip()
+            original = re.sub(
+                r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
+                lambda m: m.group(1) + new_prefs + "\n",
+                original,
+                flags=re.DOTALL,
+            )
+
+        file_path.write_text(original, encoding="utf-8")
+        return {"file": filename, "action": "written", "reason": "updated style sections"}
+
+    except IOError as e:
+        return {"file": filename, "action": "error", "reason": str(e)}
+
+
+def _merge_content(original: str, new_content: str, lang: str, filename: str) -> str:
+    """Merge new content into original template, preserving structure.
+
+    Strategy: Replace the body sections while keeping header comments and
+    'how to update' footer sections.
+    """
+    if filename == "profile.md":
+        return _merge_profile(original, new_content, lang)
+    elif filename == "preferences.md":
+        return _merge_preferences(original, new_content, lang)
+    else:
+        # Generic: replace everything between first ## and last ---
+        return new_content
+
+
+def _merge_profile(original: str, new_content: str, lang: str) -> str:
+    """Merge profile content preserving the header."""
+    lines = original.split("\n")
+
+    # Find header (everything before ## 基本信息 / ## Basic Information)
+    header_lines = []
+    body_start = 0
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and ("基本信息" in line or "Basic Information" in line):
+            body_start = i
+            break
+        header_lines.append(line)
+
+    header = "\n".join(header_lines) + "\n" if header_lines else ""
+    return header + new_content + "\n"
+
+
+def _merge_preferences(original: str, new_content: str, lang: str) -> str:
+    """Merge preferences content preserving header and footer."""
+    lines = original.split("\n")
+
+    # Find header
+    header_lines = []
+    body_start = 0
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and ("工作偏好" in line or "Work Preferences" in line):
+            body_start = i
+            break
+        header_lines.append(line)
+
+    # Find footer ("如何更新" / "How to Update")
+    footer_lines = []
+    for i in range(len(lines) - 1, -1, -1):
+        if "如何更新" in lines[i] or "How to Update" in lines[i]:
+            footer_lines = lines[i:]
+            break
+
+    header = "\n".join(header_lines) + "\n" if header_lines else ""
+    footer = "\n" + "\n".join(footer_lines) + "\n" if footer_lines else ""
+
+    return header + new_content + footer
+
+
+# ── Bootstrap report ──────────────────────────────────────
+
+def generate_report(
+    install_dir: Path,
+    write_results: list[dict],
+    evidence_summary: dict,
+    phase2_method: str,
+    duration: float,
+) -> dict:
+    """Generate .bootstrap-report.json"""
+    report = {
+        "timestamp": datetime.now().isoformat(),
+        "install_dir": str(install_dir),
+        "duration_seconds": round(duration, 1),
+        "phase2_method": phase2_method,  # "claude-p" or "heuristic"
+        "evidence_summary": evidence_summary,
+        "files": write_results,
+        "files_written": sum(1 for r in write_results if r["action"] == "written"),
+        "files_skipped": sum(1 for r in write_results if r["action"] == "skipped"),
+    }
+    return report
+
+
+def save_report(install_dir: Path, report: dict):
+    """Save bootstrap report and signal file."""
+    report_path = install_dir / ".bootstrap-report.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    # Signal file for session-start.py to detect
+    signal_path = install_dir / ".bootstrap-complete"
+    signal_path.write_text(
+        datetime.now().isoformat(),
+        encoding="utf-8",
+    )
+
+    return report_path

@@ -1,3 +1,103 @@
+# Customization Guide
+
+## Personal Profile
+
+### profile.md
+
+Edit `_me/profile.md` to fill in your basic information:
+
+```markdown
+- Name: Your name
+- Role: Your role (PM, Engineer, etc.)
+- Company/Product: What product you're working on
+- Current stage: What stage the product is at
+```
+
+The more detailed the profile, the more targeted the Agent's assistance will be.
+
+### writing-style.md
+
+This is the most important file for influencing the Agent's output quality. Recommendations:
+
+1. Use the system for a while and accumulate a few instances of "the Agent doesn't write like me" feedback
+2. Record specifically "what doesn't feel right"
+3. Paste in writing samples you're satisfied with
+
+### lessons.md
+
+The lessons learned library accumulates automatically during usage (the Hook prompts a review every 7 rounds). You can also add entries manually:
+
+```markdown
+| G1 | Lesson description | Source scenario | Impact |
+```
+
+## Domain Configuration
+
+### Adding a New Domain
+
+1. Create a new directory at the project root (e.g., `Engineering/`)
+2. Create a `CLAUDE.md` (domain Agent instructions)
+3. Create a `content-index.md` (knowledge index)
+4. Update the root `CLAUDE.md`'s Layer 1 table and section navigation
+
+### Adding a New Project (Product Domain)
+
+1. Create a project directory under `Product/projects/`
+2. Create a `product-context.md` (reference the ego format)
+3. Add keywords tags at the top
+4. Create a `PRDs/` subdirectory
+
+## Hook Configuration
+
+### Adjusting the Heartbeat Interval
+
+Edit `config.json`:
+```json
+"system": {
+  "heartbeat_interval": 7  // Default: triggers review every 7 rounds
+}
+```
+
+### Disabling a Hook
+
+Edit `.claude/settings.local.json` and delete or comment out the corresponding hook configuration.
+
+## MCP Service
+
+### Enabling Vector Search
+
+Set the OpenAI API Key environment variable:
+```bash
+export OPENAI_API_KEY="sk-..."
+```
+
+Vector search uses the `text-embedding-3-small` model and is billed per token. When not set, it automatically falls back to FTS5 text search.
+
+### Rebuilding the Index
+
+```bash
+cd .claude/memory-server
+CLAUDE_PROJECT_DIR="$(pwd)/../.." node dist/indexer.js --rebuild
+```
+
+## Skill System
+
+Global Skills are located at `~/.claude/skills/` and can be used across all projects.
+
+Common Skills:
+- `extract-insights-zh`: Extract insights from articles
+- `first-principles-zh`: First-principles thinking
+- `be-creative-zh`: Creative brainstorming
+- `challenge-idea`: Adversarial review
+- `humanizer-zh`: Remove AI-sounding tone
+
+Create custom Skills using the `/create-learned-skill` command.
+
+---
+
+<details>
+<summary>中文版 / Chinese Version</summary>
+
 # 自定义指南
 
 ## 个人档案
@@ -92,3 +192,5 @@ CLAUDE_PROJECT_DIR="$(pwd)/../.." node dist/indexer.js --rebuild
 - `humanizer-zh`：去 AI 味
 
 创建自定义 Skill：使用 `/create-learned-skill` 命令。
+
+</details>

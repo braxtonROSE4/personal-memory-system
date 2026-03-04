@@ -138,6 +138,23 @@ def print_env_check(env: dict):
 
 # ── Phase 2: Configuration ────────────────────────────────────────
 
+def _update_config_language(install_path: Path, lang: str):
+    """Update the language setting in config.json."""
+    config_file = install_path / "config.json"
+    if config_file.exists():
+        try:
+            config = json.loads(config_file.read_text(encoding="utf-8"))
+            if "user" not in config:
+                config["user"] = {}
+            config["user"]["language"] = lang
+            config_file.write_text(
+                json.dumps(config, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except (json.JSONDecodeError, IOError):
+            pass
+
+
 def load_config(config_path: str) -> dict:
     """Load from config file"""
     with open(config_path) as f:
@@ -926,6 +943,8 @@ def main():
     parser.add_argument("--skip-checks", action="store_true", help="Skip environment checks")
     parser.add_argument("--skip-build", action="store_true", help="Skip npm build")
     parser.add_argument("--skip-tests", action="store_true", help="Skip post-install tests")
+    parser.add_argument("--skip-bootstrap", action="store_true", help="Skip bootstrap profile analysis")
+    parser.add_argument("--skip-onboarding", action="store_true", help="Skip interactive onboarding interview")
     args = parser.parse_args()
 
     start_time = time.time()
@@ -1028,6 +1047,64 @@ def main():
         report["cleaned_files"] = cleaned_files
     report_file = save_report(install_path, report)
 
+    # Phase 8.5: Interactive onboarding
+    seeds = None
+    if not args.skip_onboarding:
+        try:
+            from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
+        except ImportError:
+            # Try with script directory in path
+            sys.path.insert(0, str(repo_root / "scripts"))
+            from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
+
+        print(f"\n[Phase 8.5] Interactive onboarding...")
+        seeds = run_onboarding(install_path, user_name=user_name)
+
+        if seeds and seeds.get("completed"):
+            chosen_lang = seeds.get("language", "en")
+            written = write_seeds_to_files(install_path, seeds, chosen_lang)
+            save_seeds_file(install_path, seeds)
+            # Update config.json language if user chose non-English
+            if chosen_lang != "en":
+                _update_config_language(install_path, chosen_lang)
+            print_results(seeds, chosen_lang)
+        elif seeds and seeds.get("skipped"):
+            print("  Onboarding skipped by user")
+    else:
+        print(f"\n[Phase 8.5] Interactive onboarding... (skipped)")
+
+    # Phase 9: Bootstrap agent (background)
+    bootstrap_launched = False
+    if not args.skip_bootstrap and report["overall_success"]:
+        print(f"\n[Phase 9] Launching bootstrap agent...")
+        print(f"  Analyzing conversation history to build your profile...")
+        print(f"  This runs in the background (1-2 minutes).")
+
+        bootstrap_script = repo_root / "scripts" / "bootstrap.py"
+        if bootstrap_script.exists():
+            try:
+                log_file = open(install_path / ".bootstrap-log.txt", "w")
+                bootstrap_args = [sys.executable, str(bootstrap_script),
+                                  "--install-dir", str(install_path), "--background"]
+                # Pass seeds file to bootstrap if available
+                seeds_file = install_path / ".interview-seeds.json"
+                if seeds_file.exists():
+                    bootstrap_args.extend(["--seeds", str(seeds_file)])
+                subprocess.Popen(
+                    bootstrap_args,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                )
+                bootstrap_launched = True
+                print(f"  ✅ Bootstrap launched in background")
+                print(f"  Log: {install_path / '.bootstrap-log.txt'}")
+            except Exception as e:
+                print(f"  ⚠️  Bootstrap launch failed: {e}")
+        else:
+            print(f"  ⚠️  bootstrap.py not found at {bootstrap_script}")
+    elif args.skip_bootstrap:
+        print(f"\n[Phase 9] Bootstrap agent... (skipped)")
+
     # Final output
     elapsed = time.time() - start_time
     print("\n" + "=" * 50)
@@ -1048,7 +1125,10 @@ def main():
         print(f"Test results: {passed} passed, {failed} failed")
 
     print("\nNext steps:")
-    print(f"  1. Edit {install_dir}/_me/profile.md to complete your profile")
+    if bootstrap_launched:
+        print(f"  1. Wait for bootstrap to finish (~1-2 min), then review {install_dir}/_me/profile.md")
+    else:
+        print(f"  1. Edit {install_dir}/_me/profile.md to complete your profile")
     print(f"  2. Edit {install_dir}/_me/writing-style.md to configure writing style")
     print(f"  3. Restart Claude Code to activate the plugin")
     print(f"  4. Run 'claude chat' in any project to test the global memory system")

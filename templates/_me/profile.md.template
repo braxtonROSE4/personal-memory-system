@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 用户档案
 
 > 此文件是 Layer 0 核心注入源。SessionStart Hook 会自动读取全文并注入每次会话。
@@ -16,3 +17,24 @@
 ## 当前工作重心
 <!-- 每周/月更新 -->
 {{WORK_FOCUS}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# User Profile
+
+> This file is a Layer 0 core injection source. The SessionStart Hook reads it in full and injects it into every session.
+
+## Basic Information
+
+- Name: {{USER_NAME}}
+- Role: {{USER_ROLE}}
+- Company/Product: {{COMPANY_PRODUCT}}
+- Current Stage: {{CURRENT_STAGE}}
+
+## Areas of Responsibility
+
+{{RESPONSIBILITIES}}
+
+## Current Work Focus
+<!-- Update weekly/monthly -->
+{{WORK_FOCUS}}
+{{/LANGUAGE_EN}}

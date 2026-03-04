@@ -7,7 +7,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { execSync } from "child_process";
+import { execSync, spawn } from "child_process";
 import { existsSync } from "fs";
 import { join, dirname, resolve } from "path";
 import { fileURLToPath } from "url";
@@ -50,6 +50,17 @@ server.tool(
   },
   async ({ query, maxResults, minScore }) => {
     try {
+      if (!indexReady) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: "知识库索引正在后台构建，请稍后再试。",
+            },
+          ],
+        };
+      }
+
       const results = await search(query, maxResults, minScore);
 
       if (results.length === 0) {
@@ -165,15 +176,31 @@ server.tool(
 );
 
 // ── 启动健康检查 ──────────────────────────────────────────
+let indexReady = false;
+let indexBuilding = false;
+
+function spawnIndexer(extra?: string): void {
+  if (indexBuilding) return;
+  indexBuilding = true;
+  const args = [join(__dirname, "indexer.js")];
+  if (extra) args.push(extra);
+  const child = spawn("node", args, {
+    env: { ...process.env, CLAUDE_PROJECT_DIR: PROJECT_DIR },
+    stdio: "pipe",
+    detached: true,
+  });
+  child.on("close", (code) => {
+    indexBuilding = false;
+    if (code === 0) indexReady = true;
+  });
+  child.unref();
+}
+
 function ensureIndex(): void {
   try {
     if (!existsSync(DB_PATH)) {
-      console.error("[memory-search] DB 不存在，运行初始索引...");
-      execSync(`node "${join(__dirname, "indexer.js")}"`, {
-        env: { ...process.env, CLAUDE_PROJECT_DIR: PROJECT_DIR },
-        timeout: 30000,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      console.error("[memory-search] DB 不存在，后台运行初始索引...");
+      spawnIndexer();
       return;
     }
     // 健康检查：有 chunks 吗？
@@ -183,13 +210,10 @@ function ensureIndex(): void {
     };
     db.close();
     if (row.cnt === 0) {
-      console.error("[memory-search] DB 为空，运行重建索引...");
-      execSync(`node "${join(__dirname, "indexer.js")}" --force`, {
-        env: { ...process.env, CLAUDE_PROJECT_DIR: PROJECT_DIR },
-        timeout: 30000,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      console.error("[memory-search] DB 为空，后台运行重建索引...");
+      spawnIndexer("--force");
     } else {
+      indexReady = true;
       console.error(`[memory-search] 健康检查通过：${row.cnt} chunks`);
     }
   } catch (e) {

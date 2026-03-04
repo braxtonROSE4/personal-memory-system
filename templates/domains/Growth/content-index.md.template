@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 增长领域知识索引
 
 > Claude 通过此索引快速了解增长领域已有知识。按需深入阅读原文。
@@ -16,3 +17,24 @@
 ## 知识缺口
 
 - 待补充
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Growth Domain Knowledge Index
+
+> Claude uses this index to quickly understand existing knowledge in the growth domain. Read original sources in detail as needed.
+> Last updated: {{INSTALL_DATE}}
+
+## Lessons Summary
+
+No lessons accumulated yet. They will be gradually captured during use.
+
+## Reference Material Index
+
+| Filename | Date Added | Key Takeaways | Tags |
+|----------|-----------|---------------|------|
+<!-- Add entries here when new reference materials are added -->
+
+## Knowledge Gaps
+
+- TBD
+{{/LANGUAGE_EN}}

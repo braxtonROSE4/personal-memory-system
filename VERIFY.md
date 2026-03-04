@@ -1,3 +1,181 @@
+# Personal Memory System — Installation Verification Checklist
+
+After installation, follow this checklist item by item to verify the system is working correctly.
+
+---
+
+## 1. File Structure Verification
+
+### Core Files
+- [ ] `CLAUDE.md` exists
+- [ ] `config.json` exists
+- [ ] `current-work.json` exists
+- [ ] `.mcp.json` exists
+
+### User Data Directory
+- [ ] `_me/profile.md` exists
+- [ ] `_me/writing-style.md` exists
+- [ ] `_me/preferences.md` exists
+- [ ] `_me/lessons.md` exists
+- [ ] `_me/workflows.md` exists
+- [ ] `_me/response-format.md` exists
+
+### System Runtime
+- [ ] `.claude/hooks/session-start.py` exists
+- [ ] `.claude/hooks/user-prompt.py` exists
+- [ ] `.claude/hooks/on-stop.py` exists
+- [ ] `.claude/hooks/session-end.py` exists
+- [ ] `.claude/hooks/lib/hook_utils.py` exists
+- [ ] `.claude/memory-server/dist/index.js` exists
+- [ ] `.claude/settings.local.json` exists
+
+### Domain Directories (if enabled)
+- [ ] `Product/README.md` exists (if Product is enabled)
+- [ ] `Product/PRD/CLAUDE.md` exists (if Product is enabled)
+- [ ] `Growth/README.md` exists (if Growth is enabled)
+
+---
+
+## 2. Configuration Verification
+
+### config.json Content Check
+```bash
+cat config.json | python3 -m json.tool
+```
+- [ ] `user.name` is filled in
+- [ ] `domains` is configured correctly
+- [ ] `system.hooks_enabled` is true
+
+### .mcp.json Content Check
+```bash
+cat .mcp.json | python3 -m json.tool
+```
+- [ ] `mcpServers.memory-search` exists
+- [ ] `command` is "node"
+- [ ] `args` contains the correct dist/index.js path
+- [ ] `env.CLAUDE_PROJECT_DIR` points to the installation directory
+
+---
+
+## 3. Hook Script Verification
+
+### Script Executability
+```bash
+python3 .claude/hooks/session-start.py --help 2>&1 | head -5
+python3 .claude/hooks/user-prompt.py --help 2>&1 | head -5
+python3 .claude/hooks/on-stop.py --help 2>&1 | head -5
+python3 .claude/hooks/session-end.py --help 2>&1 | head -5
+```
+- [ ] All scripts run without syntax errors
+
+### Hook Configuration Check
+```bash
+cat .claude/settings.local.json | python3 -m json.tool
+```
+- [ ] `hooks.SessionStart` configuration exists
+- [ ] `hooks.UserPromptSubmit` configuration exists
+- [ ] `hooks.Stop` configuration exists
+- [ ] `hooks.SessionEnd` configuration exists
+
+---
+
+## 4. Memory Server Verification
+
+### Build Artifacts Check
+```bash
+ls -la .claude/memory-server/dist/
+```
+- [ ] `index.js` exists
+- [ ] `search.js` exists
+- [ ] `indexer.js` exists
+- [ ] `embeddings.js` exists
+
+### Dependency Installation Check
+```bash
+ls .claude/memory-server/node_modules/ | wc -l
+```
+- [ ] node_modules exists and contains dependencies (should have 100+ packages)
+
+### Manual MCP Service Test
+```bash
+cd .claude/memory-server
+CLAUDE_PROJECT_DIR="$(pwd)/../.." node dist/index.js
+```
+Press Ctrl+C to exit, then check:
+- [ ] Service starts without errors
+- [ ] Output contains "MCP server started"
+
+---
+
+## 5. Functional Verification
+
+### Layer 0 Loading Test
+
+Run in the installation directory:
+```bash
+claude chat
+```
+
+Say "Hello" in the conversation and check whether the Agent's response:
+- [ ] Knows your name
+- [ ] Knows your role
+- [ ] Response style matches configuration
+
+### Memory Search Test
+
+Say "Search my profile" in the conversation and check:
+- [ ] `memory_search` tool is called
+- [ ] Returns relevant results (e.g., profile.md content)
+
+### Hook Trigger Test
+
+Check `.claude/hooks/state.json`:
+```bash
+cat .claude/hooks/state.json | python3 -m json.tool
+```
+- [ ] `last_scan` timestamp has been updated
+- [ ] `processed_files` contains file list
+
+---
+
+## 6. Common Issue Troubleshooting
+
+| Issue | What to Check | Solution |
+|-------|--------------|----------|
+| Hooks not triggering | `.claude/settings.local.json` paths | Ensure paths are absolute or relative to the project root |
+| Layer 0 not loaded | `session-start.py` execution | Run the script manually to check for errors |
+| MCP search returns no results | `dist/index.js` exists | Re-run `npm run build` |
+| Vector search unavailable | `OPENAI_API_KEY` environment variable | Set the environment variable or use FTS5 text search |
+| Lessons not being captured | `current-work.json` updates | Check if `on-stop.py` is executing normally |
+
+---
+
+## 7. Completeness Confirmation
+
+After all verifications pass, confirm the following features work correctly:
+
+- [ ] Personal profile is automatically loaded at each session start (Layer 0)
+- [ ] Corresponding domain knowledge is automatically loaded after domain identification (Layer 1)
+- [ ] Memory search is available (`memory_search` tool)
+- [ ] Experience review triggers periodically (every 7 rounds)
+- [ ] Session summary is automatically generated at session end
+
+---
+
+## Verification Complete
+
+If all checks pass, the system has been successfully installed and is ready for use.
+
+If you encounter issues, check:
+- Hook script logs: `.claude/hooks/state.json`
+- Memory Server logs: `.claude/memory/index-sync.log`
+- Session summaries: `.claude/memory/sessions/`
+
+---
+
+<details>
+<summary>中文版 / Chinese Version</summary>
+
 # Personal Memory System — 安装验证清单
 
 安装完成后，按此清单逐项验证系统是否正常工作。
@@ -170,3 +348,5 @@ cat .claude/hooks/state.json | python3 -m json.tool
 - Hook 脚本日志：`.claude/hooks/state.json`
 - Memory Server 日志：`.claude/memory/index-sync.log`
 - 会话总结：`.claude/memory/sessions/`
+
+</details>

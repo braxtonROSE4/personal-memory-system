@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # Growth — 增长策略知识中心
 
 ## 板块定位
@@ -20,3 +21,28 @@ Growth/
 
 **板块创建日期**：{{INSTALL_DATE}}
 **维护者**：{{USER_NAME}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Growth — Growth Strategy Knowledge Center
+
+## Purpose
+
+A knowledge center for growth strategy, user acquisition, KOL partnerships, and SEO optimization methodologies and case studies.
+
+---
+
+## Directory Structure
+
+```
+Growth/
+├── README.md                      ← You are reading this file
+├── CLAUDE.md                      ← Growth strategy Agent instructions
+├── content-index.md               ← Knowledge index
+└── Good_articles_growth/          ← Curated growth articles/case studies
+```
+
+---
+
+**Created**: {{INSTALL_DATE}}
+**Maintainer**: {{USER_NAME}}
+{{/LANGUAGE_EN}}

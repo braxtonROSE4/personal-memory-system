@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 用户偏好记录
 
 > 由 Claude 在会话中自动捕捉和更新。记录用户表达过的明确偏好。
@@ -22,3 +23,30 @@ Claude 在会话中检测到以下信号时，应主动提醒更新此文件：
 1. 用户明确表达了对某种工作方式的偏好
 2. 用户反复选择某种方案而非另一种
 3. 用户对输出格式、详细程度等表达了倾向
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# User Preferences
+
+> Automatically captured and updated by Claude during sessions. Records explicit preferences expressed by the user.
+
+## Work Preferences
+
+- TBD
+
+## Content Preferences
+
+- TBD
+
+## Tool Preferences
+
+- TBD
+
+---
+
+## How to Update This File
+
+Claude should proactively suggest updating this file when the following signals are detected during a session:
+1. The user explicitly expresses a preference for a certain way of working
+2. The user repeatedly chooses one approach over another
+3. The user expresses a preference for output format, level of detail, etc.
+{{/LANGUAGE_EN}}

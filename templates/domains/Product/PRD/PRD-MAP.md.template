@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # PRD 关系图谱
 
 > 每次新增或修改 PRD 后更新此文件。
@@ -22,3 +23,30 @@ graph TD
 | 日期 | 变更 |
 |------|------|
 | {{INSTALL_DATE}} | 初始化 PRD 关系图谱 |
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# PRD Relationship Map
+
+> Update this file after each new or modified PRD.
+
+## Map
+
+<!-- Use Mermaid diagrams to show relationships between PRDs -->
+
+```mermaid
+graph TD
+    NOTE["Add your PRD relationships here"]
+```
+
+## PRD List
+
+| PRD Name | Type | Status | Priority | Dependencies | Blocks | Project | Path |
+|----------|------|--------|----------|-------------|--------|---------|------|
+<!-- Add entries here when new PRDs are created -->
+
+## Change Log
+
+| Date | Change |
+|------|--------|
+| {{INSTALL_DATE}} | Initialized PRD relationship map |
+{{/LANGUAGE_EN}}

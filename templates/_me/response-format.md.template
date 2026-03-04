@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 回复格式规范
 
 > 由 UserPromptSubmit Hook 注入到每次用户消息中，确保 Agent 回复格式一致性。
@@ -7,3 +8,53 @@
 1. 使用中文回复
 2. 输出 Markdown 格式
 3. 确保可直接复制使用
+
+## 回复深度
+
+根据问题复杂度自适应：
+
+| 类型 | 回复风格 | 示例 |
+|------|---------|------|
+| 简单确认/选择 | 1-2 句话直接回答 | "好的，已更新。" |
+| 执行任务 | 简要说明做了什么 + 结果 | 列出修改的文件和关键变更 |
+| 分析/策略 | 结构化输出，分段论述 | 用标题、列表、表格组织 |
+| 教程/详解 | 详细步骤 + 示例 | 但不超过实际需要 |
+
+## 风格要求
+
+- 简洁直接，不废话
+- 用列表和表格组织信息，避免大段文字
+- 代码/路径用 `inline code`，长代码用代码块
+- 不用空洞的承接语（"好的，让我来帮您..."），直接进入正题
+- 不重复用户已知信息
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Response Format Guidelines
+
+> Injected into every user message by the UserPromptSubmit Hook to ensure consistent Agent response formatting.
+
+## Format Requirements
+
+1. Respond in English
+2. Output in Markdown format
+3. Ensure content is ready to copy and use directly
+
+## Response Depth
+
+Adapt response depth to question complexity:
+
+| Type | Response Style | Example |
+|------|---------------|---------|
+| Simple confirmation | 1-2 sentences, direct answer | "Done, file updated." |
+| Task execution | Brief what-was-done + result | List modified files and key changes |
+| Analysis/strategy | Structured output, sectioned | Use headings, lists, tables |
+| Tutorial/deep-dive | Detailed steps + examples | But never more than actually needed |
+
+## Style Requirements
+
+- Concise and direct, no filler
+- Use lists and tables to organize information, avoid long paragraphs
+- Code/paths in `inline code`, long code in code blocks
+- No empty transitions ("Sure, let me help you with that..."), get straight to the point
+- Don't repeat information the user already knows
+{{/LANGUAGE_EN}}

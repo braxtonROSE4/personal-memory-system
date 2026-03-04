@@ -1,5 +1,34 @@
+{{#LANGUAGE_ZH}}
 # 经验教训库
 
 > 跨领域通用经验。编号 G1-Gn。领域专属经验在各领域 CLAUDE.md 中。
 
-<!-- 在使用过程中逐步积累 -->
+## 使用方式
+
+- Hook 系统自动读取此文件，按关键词匹配注入相关经验
+- 编号规则：G = 通用，其他前缀见领域 CLAUDE.md
+
+## 已有经验
+
+| 编号 | 经验 | 来源 | 适用场景 | 关键词 |
+|------|------|------|---------|--------|
+
+<!-- 在使用过程中逐步积累。每行格式：| G编号 | 经验内容 | 来源 | 场景 | 关键词1,关键词2 | -->
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Lessons Learned
+
+> Cross-domain general lessons. Numbered G1-Gn. Domain-specific lessons are in each domain's CLAUDE.md.
+
+## How to Use
+
+- The Hook system automatically reads this file and injects relevant lessons based on keyword matching
+- Numbering convention: G = general, other prefixes are defined in domain CLAUDE.md files
+
+## Existing Lessons
+
+| ID | Lesson | Source | Applicable Scenario | Keywords |
+|----|--------|--------|-------------------|----------|
+
+<!-- Gradually accumulated during use. Row format: | G{number} | Lesson content | Source | Scenario | keyword1,keyword2 | -->
+{{/LANGUAGE_EN}}

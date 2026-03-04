@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-SessionStart Hook: 三层上下文加载系统 — Layer 0 自动注入
+SessionStart Hook: Three-layer context loading system — Layer 0 auto-injection
 
-触发时机：每次 Claude Code 会话启动
-功能：
-1. 读取 state.json 获取上次扫描时间
-2. 扫描所有内容目录，检测新增/修改文件
-3. 读取用户档案（profile.md）、写作风格摘要、经验摘要
-4. 读取各领域 content-index.md 的关键要点摘要
-5. 注入活跃工作续接（上次异常退出时）
-6. 注入待确认经验（pending-learnings.json）
-7. 组装 Layer 0 systemMessage 输出
-8. 更新 state.json 扫描时间戳
+Trigger: Every Claude Code session start
+Functions:
+1. Read state.json for last scan time
+2. Scan all content directories for new/modified files
+3. Load user profile, writing style summary, lesson summary
+4. Load each domain's content-index.md key summaries
+5. Inject active work continuation (from abnormal exit)
+6. Inject pending learnings (pending-learnings.json)
+7. Assemble Layer 0 systemMessage output
+8. Update state.json scan timestamp
 """
 import sys
 import os
@@ -19,7 +19,6 @@ import re
 from pathlib import Path
 from datetime import datetime
 
-# 确保 hooks 目录在 sys.path 中
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lib.hook_utils import (
@@ -27,12 +26,13 @@ from lib.hook_utils import (
     INDEX_SYNC_LOG,
     read_stdin, output_result, fail_open,
     load_json, save_json, load_state, save_state, read_text,
-    parse_lessons,
+    parse_lessons, get_language, get_config_value,
 )
+from lib.messages import msg
 
 
 def scan_for_changes(project_dir: Path, last_scan: str) -> list[dict]:
-    """扫描项目目录中新增或修改的内容文件"""
+    """Scan project directory for new or modified content files."""
     try:
         last_scan_dt = datetime.fromisoformat(last_scan)
     except ValueError:
@@ -68,47 +68,47 @@ def scan_for_changes(project_dir: Path, last_scan: str) -> list[dict]:
     return new_files
 
 
-def load_domain_summaries(project_dir: Path) -> dict[str, str]:
-    """读取各领域 content-index.md 的摘要信息"""
+def load_domain_summaries(project_dir: Path, lang: str = "en") -> dict[str, str]:
+    """Load content-index.md summaries for each domain."""
     summaries = {}
     index_files = {
         "PRD": project_dir / "Product" / "PRD" / "content-index.md",
-        "增长": project_dir / "Growth" / "content-index.md",
+        msg("domain_growth", lang): project_dir / "Growth" / "content-index.md",
     }
 
     for domain, index_path in index_files.items():
         if index_path.exists():
             try:
                 content = read_text(index_path)
-                summary = extract_index_summary(content, domain)
+                summary = extract_index_summary(content, domain, lang)
                 summaries[domain] = summary
             except Exception:
-                summaries[domain] = "索引文件读取失败"
+                summaries[domain] = msg("index_read_error", lang)
         else:
-            summaries[domain] = "尚未创建知识索引"
+            summaries[domain] = msg("index_not_created", lang)
 
     return summaries
 
 
-def extract_index_summary(content: str, domain: str) -> str:
-    """从 content-index.md 中提取简要摘要"""
+def extract_index_summary(content: str, domain: str, lang: str = "en") -> str:
+    """Extract brief summary from content-index.md."""
     lines = content.split("\n")
     summary_parts = []
 
     table_rows = 0
     in_table = False
     for line in lines:
-        if "| 文件名" in line or "| --- " in line or "|---" in line:
+        if "| 文件名" in line or "| Filename" in line or "| --- " in line or "|---" in line:
             in_table = True
             continue
-        if in_table and line.startswith("|") and "待补充" not in line and "暂无" not in line:
+        if in_table and line.startswith("|") and "待补充" not in line and "暂无" not in line and "TBD" not in line:
             table_rows += 1
         elif in_table and not line.startswith("|"):
             in_table = False
 
     in_summary = False
     for line in lines:
-        if "## 经验库概要" in line:
+        if "## 经验库概要" in line or "## Experience Summary" in line:
             in_summary = True
             continue
         if in_summary and line.startswith("##"):
@@ -116,37 +116,41 @@ def extract_index_summary(content: str, domain: str) -> str:
         if in_summary and line.strip():
             summary_parts.append(line.strip())
 
-    experience_summary = " ".join(summary_parts[:2]) if summary_parts else "无经验摘要"
+    experience_summary = " ".join(summary_parts[:2]) if summary_parts else msg("no_experience_summary", lang)
 
     if table_rows > 0:
-        return f"{experience_summary}；{table_rows} 篇参考资料已索引"
+        return f"{experience_summary}; " + msg("articles_indexed", lang, count=table_rows)
     else:
-        return f"{experience_summary}；暂无参考资料"
+        return f"{experience_summary}; " + msg("no_articles", lang)
 
 
-def load_preferences(project_dir: Path) -> str:
-    """读取用户偏好摘要"""
+def load_preferences(project_dir: Path, lang: str = "en") -> str:
+    """Load user preferences summary."""
     pref_file = project_dir / "_me" / "preferences.md"
     content = read_text(pref_file)
     if not content:
-        return "偏好文件尚未创建"
+        return msg("preferences_not_created", lang)
 
     if "待补充" in content and content.count("待补充") >= 3:
-        return "偏好文件已创建但尚未填充"
+        return msg("preferences_not_filled", lang)
+    if "TBD" in content and content.count("TBD") >= 3:
+        return msg("preferences_not_filled", lang)
 
     prefs = []
     for line in content.split("\n"):
-        if line.startswith("- ") and "待补充" not in line:
+        if line.startswith("- ") and "待补充" not in line and "TBD" not in line:
             prefs.append(line[2:].strip())
-    return "；".join(prefs[:5]) if prefs else "偏好文件已创建但尚未填充"
+
+    sep = "; " if lang == "en" else "；"
+    return sep.join(prefs[:5]) if prefs else msg("preferences_not_filled", lang)
 
 
-def load_profile(project_dir: Path) -> str:
-    """读取用户档案全文（Layer 0 核心注入）"""
+def load_profile(project_dir: Path, lang: str = "en") -> str:
+    """Load full user profile (Layer 0 core injection)."""
     profile_file = project_dir / "_me" / "profile.md"
     content = read_text(profile_file)
     if not content:
-        return "用户档案尚未创建（请创建 _me/profile.md）"
+        return msg("profile_not_created", lang)
 
     lines = content.split("\n")
     filtered = []
@@ -156,87 +160,101 @@ def load_profile(project_dir: Path) -> str:
         filtered.append(line)
     result = "\n".join(filtered).strip()
 
-    if result.count("[待填写]") >= 3:
-        return "用户档案已创建但尚未填写"
-    return result if result else "用户档案已创建但内容为空"
+    if result.count("[待填写]") >= 3 or result.count("[TBD]") >= 3:
+        return msg("profile_not_filled", lang)
+    return result if result else msg("profile_empty", lang)
 
 
-def load_style_rules(project_dir: Path) -> str:
-    """从 writing-style.md + response-format.md 提取结构化风格规则
-
-    提取 3 个维度：
-    1. 核心风格（一句话概括）
-    2. 语气规则（语气和态度章节的 4 条规则）
-    3. 禁止的表达（避免的表达章节全量）
-    4. 回复规范（response-format.md 风格要求章节）
-    """
+def load_style_rules(project_dir: Path, lang: str = "en") -> str:
+    """Extract structured style rules from writing-style.md + response-format.md."""
     style_file = project_dir / "_me" / "writing-style.md"
     content = read_text(style_file)
     if not content:
-        return "写作风格尚未定义"
+        return msg("style_not_defined", lang)
 
-    if content.count("待补充") >= 4:
-        return "写作风格文件已创建但尚未填充，请在产出内容后帮我建立"
+    if content.count("待补充") >= 4 or content.count("TBD") >= 4:
+        return msg("style_not_filled", lang)
 
     parts = []
 
-    # 1. 核心风格：提取"一句话概括"
+    # 1. Core style
     core_style = ""
+    # Try both Chinese and English markers
     m = re.search(r"\*\*一句话概括\*\*[：:]\s*(.+)", content)
+    if not m:
+        m = re.search(r"\*\*(?:One[- ]line summary|Style summary)\*\*[：:]\s*(.+)", content, re.IGNORECASE)
     if m:
         core_style = m.group(1).strip()
     if core_style:
-        parts.append(f"**核心风格**：{core_style}")
+        if lang == "zh":
+            parts.append(f"**核心风格**：{core_style}")
+        else:
+            parts.append(f"**Core style**: {core_style}")
     parts.append("")
 
-    # 2. 语气规则：提取"语气和态度"章节下的 `- **xxx**：` 规则
-    tone_rules = _extract_bold_rules(content, "语气和态度")
+    # 2. Tone rules
+    tone_section = "语气和态度" if lang == "zh" else "Tone"
+    tone_rules = _extract_bold_rules(content, tone_section)
+    if not tone_rules:
+        tone_rules = _extract_bold_rules(content, "语气和态度")
     if tone_rules:
-        parts.append("**语气规则**：")
+        if lang == "zh":
+            parts.append("**语气规则**：")
+        else:
+            parts.append("**Tone rules**:")
         for rule in tone_rules:
             parts.append(f"- {rule}")
         parts.append("")
 
-    # 3. 回复规范：从 response-format.md 提取"风格要求"章节
+    # 3. Format rules from response-format.md
     format_file = project_dir / "_me" / "response-format.md"
     format_content = read_text(format_file)
-    format_rules = _extract_section_bullets(format_content, "风格要求") if format_content else []
+    format_section = "风格要求" if lang == "zh" else "Style"
+    format_rules = _extract_section_bullets(format_content, format_section) if format_content else []
+    if not format_rules and format_content:
+        format_rules = _extract_section_bullets(format_content, "风格要求")
     if format_rules:
-        parts.append("**回复规范**：")
+        if lang == "zh":
+            parts.append("**回复规范**：")
+        else:
+            parts.append("**Response format**:")
         for rule in format_rules:
             parts.append(f"- {rule}")
         parts.append("")
 
-    # 4. 禁止的表达：全量提取
-    banned = _extract_bold_rules(content, "避免的表达")
+    # 4. Banned expressions
+    banned_section = "避免的表达" if lang == "zh" else "Avoid"
+    banned = _extract_bold_rules(content, banned_section)
+    if not banned:
+        banned = _extract_bold_rules(content, "避免的表达")
     if banned:
-        parts.append("**禁止的表达（每次回复前自查）**：")
+        if lang == "zh":
+            parts.append("**禁止的表达（每次回复前自查）**：")
+        else:
+            parts.append("**Banned expressions (self-check before each reply)**:")
         for rule in banned:
             parts.append(f"- {rule}")
         parts.append("")
 
     result = "\n".join(parts).strip()
     if not result:
-        return "写作风格文件已创建但尚未填充，请在产出内容后帮我建立"
+        return msg("style_not_filled", lang)
     return result
 
 
 def _extract_bold_rules(content: str, section_name: str) -> list[str]:
-    """从 markdown 内容中提取指定章节下的 `- **xxx**：...` 规则行"""
+    """Extract `- **xxx**: ...` rules from a markdown section."""
     lines = content.split("\n")
     in_section = False
     rules = []
 
     for line in lines:
-        # 匹配 ###/## 标题中包含 section_name 的行
         if re.match(r"^#{2,4}\s+", line) and section_name in line:
             in_section = True
             continue
         if in_section:
-            # 遇到下一个 ## 或 ### 标题则结束
             if re.match(r"^#{2,3}\s+", line) and section_name not in line:
                 break
-            # 提取 `- **xxx**` 开头的规则行
             if line.startswith("- **"):
                 rules.append(line[2:].strip())
 
@@ -244,7 +262,7 @@ def _extract_bold_rules(content: str, section_name: str) -> list[str]:
 
 
 def _extract_section_bullets(content: str, section_name: str) -> list[str]:
-    """从 markdown 内容中提取指定章节下的所有 bullet 规则"""
+    """Extract all bullet rules from a markdown section."""
     lines = content.split("\n")
     in_section = False
     bullets = []
@@ -263,56 +281,51 @@ def _extract_section_bullets(content: str, section_name: str) -> list[str]:
     return bullets
 
 
-def load_lessons_summary(project_dir: Path) -> str:
-    """从 lessons.md 提取经验索引摘要（仅分类计数，不注入具体内容）
+def load_lessons_summary(project_dir: Path, lang: str = "en") -> str:
+    """Extract lesson index summary (counts only, not full content).
 
-    具体经验内容由 user-prompt.py 按关键词匹配后按需注入。
+    Full lesson content is injected on-demand by user-prompt.py keyword matching.
     """
     entries = parse_lessons(project_dir)
 
     if not entries:
         lessons_file = project_dir / "_me" / "lessons.md"
         if not lessons_file.exists():
-            return "经验总库尚未创建"
-        return "经验总库已创建但尚无有效条目"
+            return msg("lessons_not_created", lang)
+        return msg("lessons_empty", lang)
 
-    # 按分类统计
     category_counts: dict[str, int] = {}
     for entry in entries:
-        cat = entry.get("category", "未分类")
+        cat = entry.get("category", "Uncategorized" if lang == "en" else "未分类")
         category_counts[cat] = category_counts.get(cat, 0) + 1
 
     total = len(entries)
     cat_parts = ", ".join(f"{cat}: {n}" for cat, n in category_counts.items())
-    return f"经验总库：{total} 条有效经验（{cat_parts}）。相关经验会在识别意图后按需注入。"
+    return msg("lessons_summary", lang, total=total, categories=cat_parts)
 
 
-def load_active_work() -> str:
-    """读取上次异常退出残留的工作状态"""
+def load_active_work(lang: str = "en") -> str:
+    """Load work state from abnormal exit."""
     data = load_json(CURRENT_WORK_FILE)
     if not data:
         return ""
 
-    parts = ["⚡ 上次工作续接（会话异常退出）："]
+    parts = [msg("active_work_header", lang)]
     if data.get("task_summary"):
-        parts.append(f"  任务：{data['task_summary']}")
+        parts.append(msg("active_work_task", lang, task_summary=data['task_summary']))
     if data.get("message_count"):
-        parts.append(f"  已进行 {data['message_count']} 轮对话")
+        parts.append(msg("active_work_rounds", lang, message_count=data['message_count']))
     if data.get("updated_at"):
-        parts.append(f"  最后活动：{data['updated_at']}")
+        parts.append(msg("active_work_last", lang, updated_at=data['updated_at']))
     if data.get("learning_candidates"):
         n = len(data["learning_candidates"])
-        parts.append(f"  检测到 {n} 条疑似经验，待会话结束时处理")
+        parts.append(msg("active_work_candidates", lang, n=n))
 
     return "\n".join(parts)
 
 
-def load_pending_learnings() -> str:
-    """读取待自动处理的经验（超过 7 天自动标记为 expired 并跳过）
-
-    改造：从"等用户确认"改为"Agent 主动执行 + 用户有否决权"。
-    增强：显示 source_type / evidence，处理指令更明确。
-    """
+def load_pending_learnings(lang: str = "en") -> str:
+    """Load pending learnings for auto-processing (expire after 7 days)."""
     data = load_json(PENDING_LEARNINGS_FILE, [])
     if not data:
         return ""
@@ -325,7 +338,6 @@ def load_pending_learnings() -> str:
         if item.get("status") != "pending":
             continue
 
-        # 过期检查：超过 7 天 → 标记 expired
         extracted_at = item.get("extracted_at", "")
         if extracted_at:
             try:
@@ -339,7 +351,6 @@ def load_pending_learnings() -> str:
 
         pending.append(item)
 
-    # 如有过期标记更新，回写文件
     if modified:
         save_json(PENDING_LEARNINGS_FILE, data)
 
@@ -347,39 +358,35 @@ def load_pending_learnings() -> str:
         return ""
 
     parts = [
-        f"⚡ [自动经验处理 — 最优先] 有 {len(pending)} 条待处理经验。",
-        "你必须在回复用户第一条消息前，先完成以下动作（直接做，不要询问用户是否确认）：",
+        msg("pending_header", lang, count=len(pending)),
+        msg("pending_instruction", lang),
         "",
     ]
     for i, item in enumerate(pending, 1):
-        domain = item.get("domain", "通用")
-        lesson = item.get("lesson", "（无描述）")
+        domain = item.get("domain", msg("domain_general", lang))
+        lesson = item.get("lesson", "—")
         confidence = item.get("confidence", "medium")
         source_type = item.get("source_type", "pattern_match")
-        source_label = "模式匹配" if source_type == "pattern_match" else "会话分析"
+        source_label = msg("source_pattern_match", lang) if source_type == "pattern_match" else msg("source_transcript", lang)
         parts.append(f"  {i}. [{domain}][{confidence}][{source_label}] {lesson}")
-        # 如有证据，附加摘要
         evidence = item.get("evidence", "")
         if evidence:
-            parts.append(f"     证据：{evidence[:120]}")
+            parts.append(msg("pending_evidence", lang, evidence=evidence[:120]))
     parts.append("")
-    parts.append("处理流程：")
-    parts.append("1. 逐条审阅 → 有价值的写入对应文件（通用→_me/lessons.md，领域→对应 CLAUDE.md）")
-    parts.append("2. 无价值的跳过")
-    parts.append("3. 更新 .claude/memory/pending-learnings.json 每条的 status 为 confirmed/rejected")
-    parts.append("4. 简要告知用户处理结果（一句话）")
+    parts.append(msg("pending_process_title", lang))
+    parts.append(msg("pending_step1", lang))
+    parts.append(msg("pending_step2", lang))
+    parts.append(msg("pending_step3", lang))
+    parts.append(msg("pending_step4", lang))
 
     return "\n".join(parts)
 
-def load_last_session_context() -> str:
-    """从最近的 session summary 中提取关键决策和待办，注入到新会话
 
-    依赖升级 4 产出的增强版摘要格式（含"关键决策"和"下一步/待办"板块）。
-    """
+def load_last_session_context(lang: str = "en") -> str:
+    """Extract key decisions and TODOs from the most recent session summary."""
     if not SESSIONS_DIR.exists():
         return ""
 
-    # 找到最新的 session summary 文件
     md_files = sorted(SESSIONS_DIR.glob("*.md"), reverse=True)
     if not md_files:
         return ""
@@ -389,34 +396,30 @@ def load_last_session_context() -> str:
     if not content:
         return ""
 
-    # 提取关键决策板块
-    decisions = _extract_section(content, "## 关键决策")
-    # 提取下一步/待办板块
-    next_steps = _extract_section(content, "## 下一步/待办")
-    # 提取领域
-    domain_match = re.search(r"\*\*领域\*\*:\s*(.+)", content)
+    decisions = _extract_section(content, "## 关键决策") or _extract_section(content, "## Key Decisions")
+    next_steps = _extract_section(content, "## 下一步/待办") or _extract_section(content, "## Next Steps / TODOs")
+    domain_match = re.search(r"\*\*(?:领域|Domain)\*\*:\s*(.+)", content)
     domain = domain_match.group(1).strip() if domain_match else ""
 
-    # 如果两个板块都是空/无内容，则不注入
-    no_decisions = not decisions or "无显著决策" in decisions
-    no_steps = not next_steps or "无明确待办" in next_steps
+    no_decisions = not decisions or "无显著决策" in decisions or "No significant decisions" in decisions
+    no_steps = not next_steps or "无明确待办" in next_steps or "No explicit TODOs" in next_steps
     if no_decisions and no_steps:
         return ""
 
-    parts = [f"📌 上次会话上下文（{latest.stem}）："]
+    parts = [msg("last_session_header", lang, session_name=latest.stem)]
     if domain:
-        parts.append(f"  领域：{domain}")
+        parts.append(msg("last_session_domain", lang, domain=domain))
     if not no_decisions:
-        parts.append(f"  决策：{decisions}")
+        parts.append(msg("last_session_decisions", lang, decisions=decisions))
     if not no_steps:
-        parts.append(f"  待办：{next_steps}")
-    parts.append("  （如果本次是全新任务，可忽略以上上下文）")
+        parts.append(msg("last_session_next", lang, next_steps=next_steps))
+    parts.append(msg("last_session_ignore", lang))
 
     return "\n".join(parts)
 
 
 def _extract_section(content: str, header: str) -> str:
-    """从 markdown 内容中提取某个 ## 板块的内容（到下一个 ## 或文末）"""
+    """Extract content from a markdown ## section."""
     lines = content.split("\n")
     in_section = False
     section_lines = []
@@ -435,8 +438,8 @@ def _extract_section(content: str, header: str) -> str:
     return " ".join(section_lines) if section_lines else ""
 
 
-def check_index_sync_health() -> str:
-    """检查索引同步日志最后 5 行是否有 error，有则返回警告"""
+def check_index_sync_health(lang: str = "en") -> str:
+    """Check index sync log for recent errors."""
     if not INDEX_SYNC_LOG.exists():
         return ""
 
@@ -446,7 +449,7 @@ def check_index_sync_health() -> str:
         errors = [l for l in recent if "error" in l.lower() or "Error" in l]
         if errors:
             return (
-                "⚠️ 索引同步有错误（详见 .claude/memory/index-sync.log）：\n"
+                msg("index_sync_warning", lang) + "\n"
                 + "\n".join(f"  {e}" for e in errors[-2:])
             )
     except IOError:
@@ -455,23 +458,87 @@ def check_index_sync_health() -> str:
     return ""
 
 
-def load_closing_gaps_warning(state: dict) -> str:
-    """读取上次会话收尾缺失信息，注入警告后清除标记"""
+def load_closing_gaps_warning(state: dict, lang: str = "en") -> str:
+    """Load closing gaps from last session and inject warning."""
     gaps = state.get("last_closing_gaps")
     if not gaps:
         return ""
 
-    parts = ["⚠️ 上次会话收尾不完整："]
+    parts = [msg("closing_gaps_warning", lang)]
     if isinstance(gaps, list):
         for gap in gaps:
             parts.append(f"  - {gap}")
     elif isinstance(gaps, str):
         parts.append(f"  - {gaps}")
 
-    # 清除标记（避免重复提醒）—— 由 caller 负责 save_state
     state.pop("last_closing_gaps", None)
 
     return "\n".join(parts)
+
+
+def check_bootstrap_complete(project_dir: Path, lang: str = "en") -> str:
+    """Check if bootstrap agent has completed and format notification.
+
+    Reads .bootstrap-complete signal file and .bootstrap-report.json,
+    formats a user notification, then deletes the signal file (one-time).
+    """
+    signal_file = project_dir / ".bootstrap-complete"
+    if not signal_file.exists():
+        return ""
+
+    report_file = project_dir / ".bootstrap-report.json"
+    report = {}
+    if report_file.exists():
+        report = load_json(report_file)
+
+    # Delete signal file (one-time notification)
+    try:
+        signal_file.unlink()
+    except IOError:
+        pass
+
+    # Format notification
+    files_written = report.get("files_written", 0)
+    if files_written == 0:
+        # Nothing was written (no history or all files already edited)
+        evidence = report.get("evidence_summary", {})
+        total_msgs = evidence.get("total_messages", 0)
+        if total_msgs == 0:
+            if lang == "zh":
+                return "== Bootstrap 完成 ==\n未找到会话历史数据，无法自动生成用户画像。请手动编辑 _me/ 下的档案文件。\n"
+            return "== Bootstrap Complete ==\nNo conversation history found. Please manually edit the profile files under _me/.\n"
+        else:
+            if lang == "zh":
+                return "== Bootstrap 完成 ==\n分析了你的会话历史，但所有档案文件已被编辑过，未覆盖任何文件。\n"
+            return "== Bootstrap Complete ==\nAnalyzed your conversation history, but all profile files have been edited. No files were overwritten.\n"
+
+    # Build detailed notification
+    parts = []
+    if lang == "zh":
+        parts.append("== Bootstrap 完成 ==")
+        parts.append("基于你的会话历史分析，以下档案已自动预填：")
+    else:
+        parts.append("== Bootstrap Complete ==")
+        parts.append("Based on your conversation history analysis, the following profiles have been auto-populated:")
+
+    file_results = report.get("files", [])
+    for fr in file_results:
+        if fr.get("action") == "written":
+            parts.append(f"  - _me/{fr['file']}：{fr['reason']}")
+
+    evidence = report.get("evidence_summary", {})
+    method = report.get("phase2_method", "unknown")
+
+    if lang == "zh":
+        parts.append(f"\n分析基础：{evidence.get('total_messages', '?')} 条消息，{evidence.get('sessions_sampled', '?')} 个会话")
+        parts.append(f"合成方式：{'Claude 智能分析' if method == 'claude-p' else 'Python 启发式推断'}")
+        parts.append("\n请检查这些文件，修正不准确的地方。")
+    else:
+        parts.append(f"\nAnalysis basis: {evidence.get('total_messages', '?')} messages, {evidence.get('sessions_sampled', '?')} sessions")
+        parts.append(f"Synthesis method: {'Claude intelligent analysis' if method == 'claude-p' else 'Python heuristic inference'}")
+        parts.append("\nPlease review these files and correct any inaccuracies.")
+
+    return "\n".join(parts) + "\n"
 
 
 def format_system_message(
@@ -486,150 +553,170 @@ def format_system_message(
     last_session: str = "",
     index_sync_warning: str = "",
     closing_gaps_warning: str = "",
+    lang: str = "en",
 ) -> str:
-    """组装 Layer 0 systemMessage"""
-    parts = ["[知识系统已加载 — Layer 0 核心身份]", ""]
+    """Assemble Layer 0 systemMessage."""
+    parts = [msg("layer0_marker", lang), ""]
 
-    # 待处理经验（最优先事项，紧跟 Layer 0 标记之后）
+    # Pending learnings (top priority)
     if pending_learnings:
-        parts.append("== 待处理经验（最优先 — 自动执行）==")
+        parts.append(msg("section_pending", lang))
         parts.append(pending_learnings)
         parts.append("")
 
-    # 用户档案
-    parts.append("== 用户档案 ==")
+    # User profile
+    parts.append(msg("section_profile", lang))
     parts.append(profile)
     parts.append("")
 
-    # 协作风格
-    parts.append("== 回复风格规范（每次回复必须遵守）==")
+    # Style rules
+    parts.append(msg("section_style", lang))
     parts.append(style_rules)
     parts.append("")
 
-    # 通用经验
-    parts.append("== 通用经验 ==")
+    # General lessons
+    parts.append(msg("section_lessons", lang))
     parts.append(lessons)
     parts.append("")
 
-    # 用户偏好
-    parts.append("== 用户偏好 ==")
+    # User preferences
+    parts.append(msg("section_preferences", lang))
     parts.append(preferences)
     parts.append("")
 
-    # 领域知识概要
-    parts.append("== 领域知识概要 ==")
+    # Domain summaries
+    parts.append(msg("section_domains", lang))
+    sep = "：" if lang == "zh" else ": "
     for domain, summary in domain_summaries.items():
-        parts.append(f"  - {domain}：{summary}")
+        parts.append(f"  - {domain}{sep}{summary}")
     parts.append("")
 
-    # 活跃工作续接（如果有）
+    # Active work continuation
     if active_work:
-        parts.append("== 工作续接 ==")
+        parts.append(msg("section_active_work", lang))
         parts.append(active_work)
         parts.append("")
 
-    # 上次会话上下文（如果有）
+    # Last session context
     if last_session:
-        parts.append("== 上次会话 ==")
+        parts.append(msg("section_last_session", lang))
         parts.append(last_session)
         parts.append("")
 
-    # 新增内容提醒
-    parts.append("== 新增内容 ==")
+    # New content notification
+    parts.append(msg("section_new_content", lang))
     if new_files:
-        parts.append(f"新增/修改内容（上次会话后，共 {len(new_files)} 个文件）：")
+        parts.append(msg("new_content_header", lang, count=len(new_files)))
         for f in new_files[:10]:
             parts.append(f"  - {f['path']}")
         if len(new_files) > 10:
-            parts.append(f"  - ...还有 {len(new_files) - 10} 个文件")
+            parts.append(msg("new_content_more", lang, count=len(new_files) - 10))
         parts.append("")
-        parts.append("建议：新增参考资料需要更新对应领域的 content-index.md")
+        parts.append(msg("new_content_suggestion", lang))
     else:
-        parts.append("上次会话后无新增内容。")
+        parts.append(msg("no_new_content", lang))
     parts.append("")
 
-    # 系统警告（如果有）
+    # System warnings
     warnings = [w for w in [index_sync_warning, closing_gaps_warning] if w]
     if warnings:
-        parts.append("== 系统警告 ==")
+        parts.append(msg("section_warnings", lang))
         for w in warnings:
             parts.append(w)
         parts.append("")
 
-    # Layer 提示
-    parts.append("[提示：以上为 Layer 0 自动注入。请根据用户第一条消息判断领域，执行 Layer 1 加载。]")
+    # Mandatory search rules (search-first strategy)
+    if get_config_value("system.mandatory_search_enabled", True):
+        parts.append(msg("section_search_rules", lang))
+        parts.append(msg("search_rule_instruction", lang))
+        parts.append(msg("search_rule_topics", lang))
+        parts.append(msg("search_rule_method", lang))
+        parts.append(msg("search_rule_exempt", lang))
+        parts.append("")
+
+    # Layer hint
+    parts.append(msg("layer0_hint", lang))
 
     return "\n".join(parts)
 
 
 MAX_SYSTEM_MESSAGE_CHARS = 15000
-TRUNCATION_MARKER = "\n\n[... 内容已截断。使用 memory_search 搜索详细内容。 ...]\n\n"
 
 
-def truncate_system_message(message: str) -> str:
-    """Bootstrap 截断：限制 systemMessage ≤ 15,000 字符"""
+def truncate_system_message(message: str, lang: str = "en") -> str:
+    """Bootstrap truncation: limit systemMessage to 15,000 characters."""
+    marker = msg("truncation_marker", lang)
+
     if len(message) <= MAX_SYSTEM_MESSAGE_CHARS:
         return message
 
-    # 保留头部 70% + 尾部 20%，中间插入截断标记
-    available = MAX_SYSTEM_MESSAGE_CHARS - len(TRUNCATION_MARKER)
+    available = MAX_SYSTEM_MESSAGE_CHARS - len(marker)
     head_size = int(available * 0.7)
     tail_size = int(available * 0.2)
 
     head = message[:head_size]
     tail = message[-tail_size:]
 
-    return head + TRUNCATION_MARKER + tail
+    return head + marker + tail
 
 
 def main():
     try:
         hook_input = read_stdin()
         project_dir = PROJECT_DIR
+        lang = get_language()
 
-        # 1. 读取上次扫描状态
+        # 1. Read last scan state
         state = load_state()
         last_scan = state.get("last_scan", "1970-01-01T00:00:00")
 
-        # 2. 扫描新增/修改文件
+        # 2. Scan for new/modified files
         new_files = scan_for_changes(project_dir, last_scan)
 
-        # 3. Layer 0 核心身份加载
-        profile = load_profile(project_dir)
-        style_rules = load_style_rules(project_dir)
-        lessons = load_lessons_summary(project_dir)
-        preferences = load_preferences(project_dir)
+        # 3. Layer 0 core identity loading
+        profile = load_profile(project_dir, lang)
+        style_rules = load_style_rules(project_dir, lang)
+        lessons = load_lessons_summary(project_dir, lang)
+        preferences = load_preferences(project_dir, lang)
 
-        # 4. 读取各领域 content-index.md 摘要
-        domain_summaries = load_domain_summaries(project_dir)
+        # 4. Domain content-index summaries
+        domain_summaries = load_domain_summaries(project_dir, lang)
 
-        # 5. 加载活跃工作（上次异常退出残留）
-        active_work = load_active_work()
+        # 5. Active work continuation
+        active_work = load_active_work(lang)
 
-        # 6. 加载待处理经验（自动执行）
-        pending_learnings = load_pending_learnings()
+        # 6. Pending learnings
+        pending_learnings = load_pending_learnings(lang)
 
-        # 7. 加载上次会话上下文
-        last_session = load_last_session_context()
+        # 7. Last session context
+        last_session = load_last_session_context(lang)
 
-        # 8. 系统健康检查
-        index_sync_warning = check_index_sync_health()
-        closing_gaps_warning = load_closing_gaps_warning(state)
+        # 8. System health check
+        index_sync_warning = check_index_sync_health(lang)
+        closing_gaps_warning = load_closing_gaps_warning(state, lang)
 
-        # 9. 组装输出 + Bootstrap 截断
+        # 8.5. Bootstrap completion check
+        bootstrap_notification = check_bootstrap_complete(project_dir, lang)
+
+        # 9. Assemble + truncate
         message = format_system_message(
             profile, style_rules, lessons, preferences,
             domain_summaries, new_files, active_work, pending_learnings,
             last_session, index_sync_warning, closing_gaps_warning,
+            lang=lang,
         )
-        message = truncate_system_message(message)
 
-        # 10. 更新状态
+        # Prepend bootstrap notification if present
+        if bootstrap_notification:
+            message = bootstrap_notification + "\n" + message
+        message = truncate_system_message(message, lang)
+
+        # 10. Update state
         state["last_scan"] = datetime.now().isoformat()
         state["session_count"] = state.get("session_count", 0) + 1
         save_state(state)
 
-        # 11. 输出 JSON
+        # 11. Output JSON
         output_result(continue_=True, system_message=message)
 
     except Exception:

@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # Product — 产品设计与 PRD 知识中心
 
 ## 板块定位
@@ -36,3 +37,44 @@ Product/
 
 **板块创建日期**：{{INSTALL_DATE}}
 **维护者**：{{USER_NAME}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Product — Product Design & PRD Knowledge Center
+
+## Purpose
+
+A unified knowledge center for product design methodology, PRD writing standards and experience, and excellent product case studies.
+
+---
+
+## Directory Structure
+
+```
+Product/
+├── README.md
+├── PRD/                           ← PRD writing standards (shared across all projects)
+│   ├── CLAUDE.md                  ← PRD-specific Agent instructions
+│   ├── PRD-MAP.md                 ← PRD relationship map
+│   ├── content-index.md           ← Knowledge index
+│   └── Good_articles_products/    ← Curated product articles/case studies
+│
+└── projects/                      ← Project workspace
+    └── [project-name]/
+        ├── product-context.md     ← Product context
+        └── PRDs/                  ← PRD files for this project
+```
+
+---
+
+## Agent Usage Guide
+
+1. For PRD-related tasks → **must first read** `PRD/CLAUDE.md`
+2. **Identify the project** → load the corresponding `projects/[project-name]/product-context.md`
+3. Reference materials in `Good_articles_products/`
+4. Use `PRD-MAP.md` to understand existing PRD relationships
+
+---
+
+**Created**: {{INSTALL_DATE}}
+**Maintainer**: {{USER_NAME}}
+{{/LANGUAGE_EN}}

@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 内容生产工作流
 
 > 各类内容的标准生产流程（SOP）。Agent 在产出内容时应遵循对应的工作流，确保流程一致、产出高效。
@@ -50,3 +51,58 @@
 2. 本次有没有值得沉淀但还没写入的经验？→ 写入
 3. 新增了文件吗？→ 提醒用户更新 README
 4. 一句话总结本次产出
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Content Production Workflows
+
+> Standard operating procedures (SOPs) for various content types. The Agent should follow the corresponding workflow when producing content, ensuring consistent processes and efficient output.
+
+## How to Use
+
+1. Based on the content type requested by the user, find the corresponding workflow
+2. Execute step by step, confirming with the user after each step before proceeding
+3. After completion, run the "General Wrap-up" process
+
+---
+
+## Workflow 1: Write PRD
+
+**Context Loading (Layer 2)**:
+- [ ] Smart project identification → Read `Product/projects/[project-name]/product-context.md` — understand what the product is and current progress
+- [ ] Read `Product/PRD/PRD-MAP.md` — understand existing PRDs and where the new feature fits
+- [ ] Confirm Layer 1 is loaded (Product/PRD/CLAUDE.md has been read)
+
+**Detailed process is defined in the "Claude Behavior Instructions" section of `Product/PRD/CLAUDE.md`.**
+
+---
+
+## Workflow 2: Growth Strategy
+
+**Context Loading (Layer 2)**:
+- [ ] Read `Growth/CLAUDE.md` — growth methodology
+- [ ] Read `Growth/content-index.md` — existing growth knowledge
+
+<!-- Detailed process TBD -->
+
+---
+
+## Workflow 3: Organize Resources
+
+**Routing**: Use the "Resource Routing Rules" in CLAUDE.md to determine which domain the material belongs to.
+
+**Steps**:
+1. Determine the resource type and target domain
+2. Use the `extract-insights-zh` Skill to extract key insights
+3. Save to the target directory
+4. Update the corresponding content-index.md
+
+---
+
+## General Wrap-up
+
+After completing any workflow, execute the following checklist:
+1. Are there any pending content-index updates? → Execute them
+2. Were there any lessons worth capturing that haven't been written yet? → Write them
+3. Were new files created? → Remind the user to update the README
+4. One-sentence summary of this session's output
+{{/LANGUAGE_EN}}

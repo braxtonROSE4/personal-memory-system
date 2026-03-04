@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Personal Memory System — 初始化向导
+Personal Memory System — Initialization Wizard
 
-交互式问答收集用户信息，生成配置文件，然后调用 install.py 执行安装。
+Interactive Q&A to collect user information, generate config, then call install.py to install.
 
-用法：
+Usage:
   python3 scripts/init-wizard.py
   python3 scripts/init-wizard.py --install-dir ~/Documents/my-memory
 """
@@ -17,17 +17,129 @@ import sys
 from pathlib import Path
 
 
-def ask_question(question, options=None, default=None, allow_empty=False):
-    """交互式问答"""
+# ── Bilingual string tables ──────────────────────────────────────────
+
+STRINGS = {
+    "en": {
+        "wizard_title": "Personal Memory System — Initialization Wizard",
+        "intro": "Answer a few simple questions to configure your personal memory system.\n",
+        "ask_name": "What is your name?",
+        "ask_role": "What is your role?",
+        "role_options": ["Product Manager", "Engineer", "Designer", "Operations/Marketing"],
+        "ask_domains": "Which domain workspaces would you like to use?",
+        "domain_options": ["Product (PRD & Design)", "Growth (Marketing & Ops)"],
+        "domain_keys": {
+            "Product (PRD & Design)": "Product",
+            "Growth (Marketing & Ops)": "Growth",
+        },
+        "ask_style": "What is your writing style preference?",
+        "style_options": ["Direct & pragmatic", "Professional & formal", "Casual & conversational", "Technical & precise", "Customize later"],
+        "style_default": "Customize later",
+        "style_summaries": {
+            "Direct & pragmatic": "Direct, pragmatic, candid, cause-and-effect driven",
+            "Professional & formal": "Rigorous, professional, structured",
+            "Casual & conversational": "Relaxed, natural, conversational",
+            "Technical & precise": "Precise, quantitative, logically rigorous",
+            "Customize later": "TBD",
+        },
+        "ask_install_dir": "Where should it be installed?",
+        "confirm_title": "Confirm configuration:",
+        "confirm_name": "  Name: {}",
+        "confirm_role": "  Role: {}",
+        "confirm_role_none": "not specified",
+        "confirm_domains": "  Domains: {}",
+        "confirm_domains_none": "none",
+        "confirm_style": "  Style: {}",
+        "confirm_install_dir": "  Install directory: {}",
+        "confirm_prompt": "Confirm installation? (y/n): ",
+        "cancelled": "Installation cancelled",
+        "select_prompt": "Select [{}]: ",
+        "enter_prompt": "Enter: ",
+        "custom_input": "Enter custom value: ",
+        "custom_option": "Custom input",
+        "default_marker": " (default)",
+        "multi_hint": "Enter numbers (comma-separated for multiple, e.g. 1,2):",
+        "multi_prompt": "Select: ",
+        "invalid_input": "Please enter a valid value",
+        "invalid_number": "Please enter valid number(s)",
+    },
+    "zh": {
+        "wizard_title": "Personal Memory System — 初始化向导",
+        "intro": "通过几个简单的问题来配置你的个人记忆系统。\n",
+        "ask_name": "你的名字是什么？",
+        "ask_role": "你的角色是什么？",
+        "role_options": ["产品经理", "工程师", "设计师", "运营/市场"],
+        "ask_domains": "你希望使用哪些领域工作区？",
+        "domain_options": ["Product（产品/PRD）", "Growth（增长/运营）"],
+        "domain_keys": {
+            "Product（产品/PRD）": "Product",
+            "Growth（增长/运营）": "Growth",
+        },
+        "ask_style": "你的写作风格偏好？",
+        "style_options": ["直给务实", "专业正式", "轻松口语", "技术精确", "后续自定义"],
+        "style_default": "后续自定义",
+        "style_summaries": {
+            "直给务实": "直给、务实、坦率、因果驱动",
+            "专业正式": "严谨、专业、结构化",
+            "轻松口语": "轻松、自然、对话感强",
+            "技术精确": "精确、量化、逻辑严密",
+            "后续自定义": "待补充",
+        },
+        "ask_install_dir": "安装到哪个目录？",
+        "confirm_title": "确认配置：",
+        "confirm_name": "  名字: {}",
+        "confirm_role": "  角色: {}",
+        "confirm_role_none": "未指定",
+        "confirm_domains": "  领域: {}",
+        "confirm_domains_none": "无",
+        "confirm_style": "  风格: {}",
+        "confirm_install_dir": "  安装目录: {}",
+        "confirm_prompt": "确认安装？(y/n): ",
+        "cancelled": "已取消安装",
+        "select_prompt": "请选择 [{}]: ",
+        "enter_prompt": "请输入: ",
+        "custom_input": "请输入自定义值: ",
+        "custom_option": "自定义输入",
+        "default_marker": " (默认)",
+        "multi_hint": "输入编号（多选用逗号分隔，如 1,2）：",
+        "multi_prompt": "请选择: ",
+        "invalid_input": "请输入有效的值",
+        "invalid_number": "请输入有效的编号",
+    },
+}
+
+
+def get_strings(lang: str) -> dict:
+    """Get string table for the specified language"""
+    return STRINGS.get(lang, STRINGS["en"])
+
+
+def ask_language() -> str:
+    """Ask user for preferred language — always shown in both languages"""
+    print("\nWhat language do you primarily use with Claude?")
+    print("  1. English (default)")
+    print("  2. 中文 (Chinese)")
+
+    while True:
+        answer = input("Select [1]: ").strip()
+        if not answer or answer == "1":
+            return "en"
+        if answer == "2":
+            return "zh"
+        print("Please enter 1 or 2")
+
+
+def ask_question(question, s, options=None, default=None, allow_empty=False):
+    """Interactive Q&A"""
     print(f"\n{question}")
     if options:
         for i, opt in enumerate(options, 1):
-            marker = " (默认)" if opt == default else ""
+            marker = s["default_marker"] if opt == default else ""
             print(f"  {i}. {opt}{marker}")
-        print(f"  0. 自定义输入")
+        print(f"  0. {s['custom_option']}")
 
     while True:
-        prompt = f"请选择 [{default or ''}]: " if default else "请输入: "
+        prompt = s["select_prompt"].format(default or "") if default else s["enter_prompt"]
         answer = input(prompt).strip()
 
         if not answer and default:
@@ -39,7 +151,7 @@ def ask_question(question, options=None, default=None, allow_empty=False):
             try:
                 idx = int(answer)
                 if idx == 0:
-                    return input("请输入自定义值: ").strip()
+                    return input(s["custom_input"]).strip()
                 if 1 <= idx <= len(options):
                     return options[idx - 1]
             except ValueError:
@@ -49,18 +161,18 @@ def ask_question(question, options=None, default=None, allow_empty=False):
         if answer:
             return answer
 
-        print("请输入有效的值")
+        print(s["invalid_input"])
 
 
-def ask_multi_select(question, options):
-    """多选问答"""
+def ask_multi_select(question, options, s):
+    """Multi-select Q&A"""
     print(f"\n{question}")
     for i, opt in enumerate(options, 1):
         print(f"  {i}. {opt}")
-    print("输入编号（多选用逗号分隔，如 1,2）：")
+    print(s["multi_hint"])
 
     while True:
-        answer = input("请选择: ").strip()
+        answer = input(s["multi_prompt"]).strip()
         try:
             indices = [int(x.strip()) for x in answer.split(",")]
             selected = [options[i - 1] for i in indices if 1 <= i <= len(options)]
@@ -68,81 +180,84 @@ def ask_multi_select(question, options):
                 return selected
         except (ValueError, IndexError):
             pass
-        print("请输入有效的编号")
+        print(s["invalid_number"])
 
 
 def run_wizard(install_dir=None):
-    """运行初始化向导"""
+    """Run the initialization wizard"""
     print("=" * 50)
-    print("Personal Memory System — 初始化向导")
+    print("Personal Memory System — Initialization Wizard")
     print("=" * 50)
-    print("\n通过几个简单的问题来配置你的个人记忆系统。\n")
 
-    # Q1: 基本信息
-    name = ask_question("你的名字是什么？")
+    # Q0: Language selection (always bilingual)
+    lang = ask_language()
+    s = get_strings(lang)
+
+    print(f"\n{s['intro']}")
+
+    # Q1: Basic info
+    name = ask_question(s["ask_name"], s)
     role = ask_question(
-        "你的角色是什么？",
-        options=["产品经理", "工程师", "设计师", "运营/市场"],
+        s["ask_role"],
+        s,
+        options=s["role_options"],
         allow_empty=True
     )
 
-    # Q2: 领域选择
+    # Q2: Domain selection
     domains = ask_multi_select(
-        "你希望使用哪些领域工作区？",
-        ["Product（产品/PRD）", "Growth（增长/运营）"]
+        s["ask_domains"],
+        s["domain_options"],
+        s
     )
 
+    domain_keys = s["domain_keys"]
     enabled_domains = []
-    if "Product（产品/PRD）" in domains:
-        enabled_domains.append("Product")
-    if "Growth（增长/运营）" in domains:
-        enabled_domains.append("Growth")
+    for d in domains:
+        if d in domain_keys:
+            enabled_domains.append(domain_keys[d])
 
-    # Q3: 写作风格
+    # Q3: Writing style
     style = ask_question(
-        "你的写作风格偏好？",
-        options=["直给务实", "专业正式", "轻松口语", "技术精确", "后续自定义"],
-        default="后续自定义"
+        s["ask_style"],
+        s,
+        options=s["style_options"],
+        default=s["style_default"]
     )
 
-    style_summary = {
-        "直给务实": "直给、务实、坦率、因果驱动",
-        "专业正式": "严谨、专业、结构化",
-        "轻松口语": "轻松、自然、对话感强",
-        "技术精确": "精确、量化、逻辑严密",
-        "后续自定义": "待补充"
-    }.get(style, "待补充")
+    style_summary = s["style_summaries"].get(style, "TBD")
 
-    # Q4: 安装路径
+    # Q4: Install path
     if not install_dir:
         default_dir = os.path.expanduser("~/Documents/personal-memory")
         install_dir = ask_question(
-            f"安装到哪个目录？",
+            s["ask_install_dir"],
+            s,
             default=default_dir
         )
 
-    # 确认
+    # Confirm
     print("\n" + "=" * 50)
-    print("确认配置：")
-    print(f"  名字: {name}")
-    print(f"  角色: {role or '未指定'}")
-    print(f"  领域: {', '.join(enabled_domains) or '无'}")
-    print(f"  风格: {style}")
-    print(f"  安装目录: {install_dir}")
+    print(s["confirm_title"])
+    print(s["confirm_name"].format(name))
+    print(s["confirm_role"].format(role or s["confirm_role_none"]))
+    print(s["confirm_domains"].format(", ".join(enabled_domains) or s["confirm_domains_none"]))
+    print(s["confirm_style"].format(style))
+    print(s["confirm_install_dir"].format(install_dir))
     print("=" * 50)
 
-    confirm = input("\n确认安装？(y/n): ").strip().lower()
+    confirm = input(f"\n{s['confirm_prompt']}").strip().lower()
     if confirm != "y":
-        print("已取消安装")
+        print(s["cancelled"])
         sys.exit(0)
 
-    # 生成配置
+    # Generate config
     config = {
         "version": "1.0.0",
         "user": {
             "name": name,
             "role": role,
-            "language": "zh"
+            "language": lang
         },
         "domains": {
             "Product": {"enabled": "Product" in enabled_domains, "active_project": None},
@@ -161,13 +276,13 @@ def run_wizard(install_dir=None):
         }
     }
 
-    # 保存临时配置
+    # Save temporary config
     config_path = Path(install_dir) / ".install-config.json"
     Path(install_dir).mkdir(parents=True, exist_ok=True)
     with open(config_path, "w") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
 
-    # 调用安装脚本
+    # Call install script
     repo_root = Path(__file__).parent.parent
     install_script = repo_root / "scripts" / "install.py"
 
@@ -178,14 +293,14 @@ def run_wizard(install_dir=None):
     ]
     subprocess.run(cmd)
 
-    # 清理临时配置
+    # Clean up temporary config
     if config_path.exists():
         config_path.unlink()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Personal Memory System 初始化向导")
-    parser.add_argument("--install-dir", help="安装目录")
+    parser = argparse.ArgumentParser(description="Personal Memory System — Initialization Wizard")
+    parser.add_argument("--install-dir", help="Install directory")
     args = parser.parse_args()
 
     run_wizard(args.install_dir)

@@ -1,3 +1,4 @@
+{{#LANGUAGE_ZH}}
 # 写作风格档案
 
 > 这个文件记录{{USER_NAME}}的**通用**写作风格特征。Agent 在产出任何内容时都应参考此文件，确保输出符合个人口吻。特定内容类型（PRD、增长方案等）的专属风格，见底部路由表。
@@ -28,9 +29,16 @@ Agent 产出内容前，先读取此文件的通用风格部分，将以下特�
 
 - **不用管理黑话**：不用"赋能"、"抓手"、"闭环"、"打法"
 - **不用模糊量词**：不写"适当"、"合理"、"较多"
-- **不铺垫不寒暄**：不写"随着 AI 时代的到来..."
-- **不用破折号（——）连接句子**：用逗号代替
-- **不用 AI 高频词**：不写"此外"、"至关重要"、"深入探讨"
+- **不铺垫不寒暄**：不写"随着 AI 时代的到来..."、"在数字化浪潮中..."
+- **不用破折号（——）连接句子**：用逗号代替（破折号是典型的 AI 写作痕迹）
+- **不用 AI 高频词**：不写"此外"、"至关重要"、"深入探讨"、"值得注意的是"
+- **不夸大象征意义**：不写"标志着"、"象征着"、"为...奠定基础"
+- **不模糊归因**：不写"专家认为"、"行业报告显示"，要么给具体来源，要么别引用
+- **不同义词循环**：同一事物该叫什么就叫什么，不为避免重复而换花样
+- **不写填充短语**：不写"在这种情况下"、"为了实现这一目标"，直说
+- **不写模糊乐观结尾**：不以"未来可期"、"令人期待"收尾
+- **不堆叠限定词**：不写"可能潜在地"、"也许可以被认为"
+- **句子节奏要变化**：不要连续三个句子长度相同
 
 ---
 
@@ -49,3 +57,64 @@ Agent 产出内容前，先读取此文件的通用风格部分，将以下特�
 1. 当你发现 Agent 的输出"不像你说的话"时，记录下具体哪里不对
 2. 当你写了一段自己满意的内容时，贴到"风格样本"里
 3. 随时补充新的通用风格特征
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Writing Style Profile
+
+> This file records {{USER_NAME}}'s **general** writing style characteristics. The Agent should reference this file when producing any content, ensuring output matches your personal voice. For content-type-specific styles (PRD, growth plans, etc.), see the routing table at the bottom.
+
+## How to Use
+
+Before producing content, the Agent reads the general style section of this file and naturally incorporates these characteristics into the output. When writing specific content types, also read the corresponding domain style file.
+
+---
+
+## General Style
+
+**One-line summary**: {{STYLE_SUMMARY}}
+
+### Tone and Attitude
+
+- **Get to the point**: Lead with the essence in the first sentence, no preamble or pleasantries
+- **Pragmatic and honest**: No empty buzzwords, no inflating significance
+- **Candid labeling**: If something is not fully thought through, say so directly, leave no ambiguity
+- **Causality-driven**: Every decision comes with a causal chain
+
+### Expression Preferences
+
+<!-- Gradually accumulate personal expression preferences during use -->
+- TBD
+
+### Expressions to Avoid
+
+- **No corporate jargon**: Avoid "synergy", "leverage", "holistic", "paradigm shift"
+- **No vague quantifiers**: Don't write "appropriate", "reasonable", "significant"
+- **No filler intros**: Don't write "In the era of AI...", "In today's landscape..."
+- **No em-dashes connecting sentences**: Use commas instead (em-dashes are a telltale AI writing pattern)
+- **No AI-typical phrases**: Don't write "furthermore", "crucial", "delve into", "it's worth noting"
+- **No inflated significance**: Don't write "marks a turning point", "lays the foundation for"
+- **No vague attribution**: Don't write "experts say", "studies show" — name the source or don't cite
+- **No synonym cycling**: Call things by their name consistently, don't swap labels for variety
+- **No filler phrases**: Don't write "in this case", "to achieve this goal", "it should be noted"
+- **No vague optimistic endings**: Don't end with "exciting times ahead" or "the future looks bright"
+- **No stacking qualifiers**: Don't write "potentially could arguably" — be definite or say "uncertain"
+- **Vary sentence rhythm**: Don't write three sentences of the same length in a row
+
+---
+
+## Content Type Style Routing
+
+| Content Type | Applicable Style | Reference File |
+|-------------|-----------------|----------------|
+| PRD | General style + PRD personal style | General section of this file + `Product/PRD/CLAUDE.md` |
+| Notes/Study summaries | General style | General section of this file |
+| Casual conversation | General style only | General section of this file |
+
+---
+
+## How to Update This File
+
+1. When you notice the Agent's output "doesn't sound like you", record exactly what was off
+2. When you write something you're satisfied with, paste it into "style samples"
+3. Add new general style characteristics anytime
+{{/LANGUAGE_EN}}
