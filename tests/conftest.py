@@ -13,7 +13,7 @@ from datetime import datetime
 @pytest.fixture
 def repo_root():
     """Repository root directory"""
-    return Path("/Users/user/Desktop/personal-memory-system")
+    return Path(__file__).parent.parent
 
 
 @pytest.fixture

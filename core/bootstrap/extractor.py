@@ -182,12 +182,7 @@ class HistoryExtractor:
         # Extract project path
         project = entry.get("project", entry.get("cwd", ""))
         if project:
-            # Normalize: use last 2 path components
-            parts = Path(project).parts
-            if len(parts) >= 2:
-                project_key = "/".join(parts[-2:])
-            else:
-                project_key = str(project)
+            project_key = humanize_project_name(project)
             result["project_distribution"][project_key] += 1
 
         # Extract user text for keyword analysis (sample every 3rd for perf)
@@ -737,9 +732,161 @@ class StatsExtractor:
         return stats
 
 
+# ── Project Name Normalization ─────────────────────────────────
+
+# Common path prefixes to strip when humanizing project names
+_STRIP_PREFIXES = ("Users", "home", "root", "var", "tmp", "opt")
+_STRIP_DIRS = ("Desktop", "Documents", "Downloads", "Projects", "repos", "src", "workspace", "code", "dev")
+
+
+def build_project_name_mapping(claude_dir: Path) -> dict[str, str]:
+    """Scan project JSONL files to build {encoded_dir_name → real_cwd_path} mapping.
+
+    Claude Code encodes project paths as directory names under ~/.claude/projects/,
+    replacing /, _, spaces, and non-ASCII chars with '-'. This function reads the
+    actual cwd from JSONL entries to recover the real path.
+    """
+    mapping = {}
+    projects_dir = claude_dir / "projects"
+    if not projects_dir.exists():
+        return mapping
+
+    for project_dir in projects_dir.iterdir():
+        if not project_dir.is_dir():
+            continue
+        dir_name = project_dir.name
+        if dir_name in mapping:
+            continue
+
+        # Find any JSONL file and read first entry with cwd
+        for jsonl_file in project_dir.glob("*.jsonl"):
+            try:
+                with open(jsonl_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            entry = json.loads(line)
+                            cwd = entry.get("cwd", "")
+                            if cwd and cwd.startswith("/"):
+                                mapping[dir_name] = cwd
+                                break
+                        except json.JSONDecodeError:
+                            continue
+                if dir_name in mapping:
+                    break
+            except IOError:
+                continue
+
+    return mapping
+
+
+def _heuristic_decode_project_dir(encoded_name: str) -> str:
+    """Best-effort decode of a Claude Code encoded directory name.
+
+    Strips known prefixes like -Users-xxx-Desktop- to extract the project part.
+    Falls back to the last meaningful segment.
+    """
+    if not encoded_name or not encoded_name.startswith("-"):
+        return encoded_name
+
+    # Split by '-', filter out empty parts
+    parts = [p for p in encoded_name.split("-") if p]
+    if not parts:
+        return encoded_name
+
+    # Strip known prefix segments (Users, username, Desktop, etc.)
+    # Pattern: Users / <username> / Desktop|Documents|Downloads|... / <project>
+    idx = 0
+    if idx < len(parts) and parts[idx] in _STRIP_PREFIXES:
+        idx += 1  # Skip "Users" / "home"
+        if idx < len(parts):
+            idx += 1  # Skip username
+        # Skip known container dirs
+        while idx < len(parts) and parts[idx] in _STRIP_DIRS:
+            idx += 1
+
+    remaining = parts[idx:]
+    if remaining:
+        return "-".join(remaining)
+
+    # If everything was stripped, use the last part (likely username)
+    return parts[-1]
+
+
+def humanize_project_name(raw_name: str, name_mapping: dict[str, str] | None = None) -> str:
+    """Convert a raw project identifier to a human-readable name.
+
+    Handles three input types:
+    1. Encoded dir names: -Users-david-Downloads-ego-prototype-5
+    2. Real file paths:   /Users/david/Desktop/ego-prototype-5
+    3. Already clean:     ego-prototype-5
+
+    Args:
+        raw_name: The raw project name/path to humanize.
+        name_mapping: Optional {encoded_dir_name → real_cwd_path} mapping.
+
+    Returns:
+        A human-readable project name.
+    """
+    if not raw_name:
+        return raw_name
+
+    path_to_process = None
+
+    # Step 1: If we have a mapping for this encoded name, use real path
+    if name_mapping and raw_name in name_mapping:
+        path_to_process = name_mapping[raw_name]
+
+    # Step 2: If it's a real file path (starts with /)
+    if path_to_process or (raw_name.startswith("/") and "/" in raw_name[1:]):
+        real_path = path_to_process or raw_name
+        parts = Path(real_path).parts  # ('/', 'Users', 'david', 'Desktop', 'ego')
+
+        # Skip root and known prefixes
+        meaningful = []
+        skip = True
+        for part in parts:
+            if part == "/":
+                continue
+            if skip and (part in _STRIP_PREFIXES or part in _STRIP_DIRS):
+                continue
+            if skip and part not in _STRIP_PREFIXES and part not in _STRIP_DIRS:
+                # This might be the username — skip it if followed by known dirs
+                # Check if it looks like a username (between Users and Desktop)
+                idx = list(parts).index(part)
+                if idx >= 2 and parts[idx - 1] in _STRIP_PREFIXES:
+                    # It's the username segment, skip it
+                    continue
+                skip = False
+            if not skip:
+                meaningful.append(part)
+
+        if meaningful:
+            # Use the last meaningful segment (the project name)
+            return meaningful[-1]
+        # Fallback: use last non-root part
+        non_root = [p for p in parts if p != "/"]
+        return non_root[-1] if non_root else raw_name
+
+    # Step 3: Encoded dir name (starts with -)
+    if raw_name.startswith("-"):
+        return _heuristic_decode_project_dir(raw_name)
+
+    # Step 4: Already clean or partial path like "Desktop/个人管理"
+    if "/" in raw_name:
+        parts = raw_name.split("/")
+        # Filter out known container dirs
+        meaningful = [p for p in parts if p and p not in _STRIP_DIRS]
+        return meaningful[-1] if meaningful else parts[-1]
+
+    return raw_name
+
+
 # ── Active Projects ──────────────────────────────────────────
 
-def detect_active_projects(claude_dir: Path, days: int = 14) -> list[str]:
+def detect_active_projects(claude_dir: Path, days: int = 14, name_mapping: dict[str, str] | None = None) -> list[str]:
     """Detect recently active projects by checking file modification times."""
     projects_dir = claude_dir / "projects"
     if not projects_dir.exists():
@@ -752,8 +899,8 @@ def detect_active_projects(claude_dir: Path, days: int = 14) -> list[str]:
         try:
             mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime)
             if mtime > cutoff:
-                # Use parent dir name as project identifier
-                project_name = jsonl_file.parent.name
+                raw_name = jsonl_file.parent.name
+                project_name = humanize_project_name(raw_name, name_mapping)
                 if project_name not in active or mtime > active[project_name]:
                     active[project_name] = mtime
         except OSError:
@@ -840,7 +987,8 @@ def run_extraction(
     print("  [5/5] Reading usage stats...")
     stats = StatsExtractor(claude_dir)
     bundle.usage_stats = stats.extract()
-    bundle.active_projects = detect_active_projects(claude_dir)
+    name_mapping = build_project_name_mapping(claude_dir)
+    bundle.active_projects = detect_active_projects(claude_dir, name_mapping=name_mapping)
     print(f"    Active projects (recent 2 weeks): {len(bundle.active_projects)}")
 
     return bundle

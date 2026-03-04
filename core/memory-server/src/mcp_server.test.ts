@@ -21,7 +21,7 @@ describe("MCP Server - Search Integration", () => {
       path: "_me/profile.md",
       line_start: 1,
       line_end: 5,
-      text: "姓名：李思锴\n角色：产品经理\n负责产品设计和需求分析",
+      text: "姓名：张三\n角色：产品经理\n负责产品设计和需求分析",
     },
     {
       path: "_me/lessons.md",
@@ -70,7 +70,7 @@ describe("MCP Server - Search Integration", () => {
   });
 
   it("M-01: memory_search finds profile by name", () => {
-    const results = keywordSearch(db, "李思锴", 10);
+    const results = keywordSearch(db, "张三", 10);
     expect(results.size).toBeGreaterThan(0);
     expect(results.has(1)).toBe(true); // chunk 1 = profile
   });

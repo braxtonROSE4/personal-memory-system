@@ -154,7 +154,7 @@ describe("keywordSearch", () => {
       path: "test/1.md",
       line_start: 1,
       line_end: 1,
-      text: "李思锴是一名产品经理，有丰富的产品设计和项目管理经验",
+      text: "张三是一名产品经理，有丰富的产品设计和项目管理经验",
     },
     {
       path: "test/2.md",

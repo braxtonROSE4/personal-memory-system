@@ -93,6 +93,7 @@ class EvidenceBundle:
         # 2. Project distribution (role signals)
         sections.append("-" * 40)
         sections.append("PROJECT DISTRIBUTION (what the user works on)")
+        sections.append("Note: Project names have been normalized to human-readable form.")
         sections.append("-" * 40)
         if self.project_distribution:
             sorted_projects = sorted(

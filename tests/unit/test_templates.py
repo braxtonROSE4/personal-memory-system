@@ -11,7 +11,7 @@ from pathlib import Path
 
 @pytest.fixture
 def templates_dir():
-    return Path("/Users/user/Desktop/personal-memory-system/templates")
+    return Path(__file__).parent.parent.parent / "templates"
 
 
 class TestTemplateFiles:

@@ -56,6 +56,7 @@ def build_system_prompt(lang: str = "en") -> str:
 - 不要编造不存在的信息
 - 经验教训只提取有高置信度证据支持的
 - 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高。历史分析结果应该补充和验证用户自述，而不是覆盖。
+- 项目名称已经过预处理，如仍看到类似文件路径（如 /Users/xxx/... 或 -Users-xxx-...）的名称，请提取有意义的项目名部分
 - 输出纯 JSON，不要加 markdown 代码块标记"""
 
     return """You are a user profile analysis expert. Your task is to infer and generate a user profile based on evidence from the user's conversation history with Claude Code.
@@ -92,6 +93,7 @@ You must output a JSON object with these keys:
 - Do not fabricate information that doesn't exist in the evidence
 - Only extract lessons with high-confidence evidence support
 - If the evidence contains a "USER SELF-DESCRIPTION" section, this is information the user filled in directly and has the highest priority. History analysis should supplement and validate the user's self-description, not override it.
+- Project names have been pre-processed. If you still see file-path-like names (e.g., /Users/xxx/... or -Users-xxx-...), extract the meaningful project name part
 - Output pure JSON, do not add markdown code block markers"""
 
 
@@ -364,15 +366,30 @@ def _extract_role_from_seeds(role_text: str, lang: str) -> str:
 
 def _infer_focus_areas(evidence: EvidenceBundle, lang: str) -> list[str]:
     """Infer areas of focus from active projects."""
-    return evidence.active_projects[:5] if evidence.active_projects else ["TBD"]
+    if not evidence.active_projects:
+        return ["TBD"]
+    # Deduplicate and filter placeholder-like names
+    seen = set()
+    result = []
+    for p in evidence.active_projects[:5]:
+        normalized = p.strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+    return result if result else ["TBD"]
 
 
 def _infer_products(evidence: EvidenceBundle) -> list[str]:
     """Infer product names from project distribution."""
     products = []
+    seen = set()
     for project in list(evidence.project_distribution.keys())[:5]:
-        name = project.split("/")[-1]
-        if name and len(name) > 1 and name not in (".claude", "tmp", "temp"):
+        # project is already humanized at this point (no longer a path)
+        name = project.split("/")[-1] if "/" in project else project
+        name = name.strip()
+        if name and len(name) > 1 and name not in (".claude", "tmp", "temp") and name not in seen:
+            seen.add(name)
             products.append(name)
     return products[:3] if products else ["TBD"]
 

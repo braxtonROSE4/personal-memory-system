@@ -12,7 +12,7 @@ from pathlib import Path
 
 @pytest.fixture
 def memory_server_dir():
-    return Path("/Users/user/Desktop/personal-memory-system/core/memory-server")
+    return Path(__file__).parent.parent.parent / "core" / "memory-server"
 
 
 class TestMemoryServerBuild:

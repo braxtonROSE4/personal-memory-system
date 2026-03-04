@@ -13,7 +13,7 @@ from pathlib import Path
 
 @pytest.fixture
 def repo_root():
-    return Path("/Users/user/Desktop/personal-memory-system")
+    return Path(__file__).parent.parent.parent
 
 
 class TestInstallFlow:

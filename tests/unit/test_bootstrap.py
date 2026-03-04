@@ -35,6 +35,9 @@ from core.bootstrap.extractor import (
     _extract_keywords_en,
     detect_active_projects,
     run_extraction,
+    build_project_name_mapping,
+    humanize_project_name,
+    _heuristic_decode_project_dir,
 )
 from core.bootstrap.writer import (
     is_at_default,
@@ -189,8 +192,8 @@ class TestHistoryExtractor:
         claude_dir.mkdir()
         history = claude_dir / "history.jsonl"
         entries = [
-            json.dumps({"type": "human", "message": {"content": "帮我写PRD"}, "project": "/home/user/ego", "timestamp": "2026-01-01T10:00:00"}),
-            json.dumps({"type": "human", "message": {"content": "分析竞品"}, "project": "/home/user/ego", "timestamp": "2026-01-02T10:00:00"}),
+            json.dumps({"type": "human", "message": {"content": "帮我写PRD"}, "project": "/home/user/webapp", "timestamp": "2026-01-01T10:00:00"}),
+            json.dumps({"type": "human", "message": {"content": "分析竞品"}, "project": "/home/user/webapp", "timestamp": "2026-01-02T10:00:00"}),
             json.dumps({"type": "human", "message": {"content": "Fix bug"}, "project": "/home/user/other", "timestamp": "2026-01-03T10:00:00"}),
         ]
         history.write_text("\n".join(entries))
@@ -198,7 +201,7 @@ class TestHistoryExtractor:
         extractor = HistoryExtractor(claude_dir)
         result = extractor.extract()
         assert result["total_messages"] == 3
-        assert "user/ego" in str(result["project_distribution"])
+        assert "webapp" in str(result["project_distribution"])
 
     def test_date_range(self, tmp_path):
         claude_dir = tmp_path / ".claude"
@@ -417,6 +420,170 @@ class TestDetectActiveProjects:
         assert len(result) >= 1
 
 
+# ── Project Name Normalization Tests ─────────────────────
+
+class TestProjectNameNormalization:
+    """Test humanize_project_name() and related functions."""
+
+    # -- humanize_project_name: encoded dir names --
+
+    def test_standard_encoded_name(self):
+        result = humanize_project_name("-Users-david-Downloads-my-prototype-5")
+        assert result == "my-prototype-5"
+
+    def test_encoded_name_desktop(self):
+        result = humanize_project_name("-Users-davidcitro-Desktop-my-app")
+        assert result == "my-app"
+
+    def test_encoded_name_documents(self):
+        result = humanize_project_name("-Users-alice-Documents-project-x")
+        assert result == "project-x"
+
+    def test_encoded_name_home_only(self):
+        """When only home dir is present, fallback to username."""
+        result = humanize_project_name("-Users-davidcitro")
+        assert result == "davidcitro"
+
+    # -- humanize_project_name: with mapping (CJK recovery) --
+
+    def test_chinese_name_with_mapping(self):
+        mapping = {"-Users-testuser-Desktop-----": "/Users/testuser/Desktop/我的项目"}
+        result = humanize_project_name("-Users-testuser-Desktop-----", mapping)
+        assert result == "我的项目"
+
+    def test_mapping_deep_path(self):
+        mapping = {"-Users-bob-Projects-work-repo": "/Users/bob/Projects/work/repo"}
+        result = humanize_project_name("-Users-bob-Projects-work-repo", mapping)
+        assert result == "repo"
+
+    # -- humanize_project_name: real file paths --
+
+    def test_real_path_standard(self):
+        result = humanize_project_name("/Users/david/Desktop/my-prototype-5")
+        assert result == "my-prototype-5"
+
+    def test_real_path_chinese(self):
+        result = humanize_project_name("/Users/testuser/Desktop/我的项目")
+        assert result == "我的项目"
+
+    def test_real_path_deep(self):
+        result = humanize_project_name("/Users/alice/Documents/Projects/my-app")
+        assert result == "my-app"
+
+    # -- humanize_project_name: already clean names --
+
+    def test_already_clean(self):
+        assert humanize_project_name("my-prototype-5") == "my-prototype-5"
+
+    def test_simple_name(self):
+        assert humanize_project_name("myproject") == "myproject"
+
+    def test_empty_string(self):
+        assert humanize_project_name("") == ""
+
+    # -- humanize_project_name: partial paths from history --
+
+    def test_partial_path_desktop(self):
+        result = humanize_project_name("Desktop/我的项目")
+        assert result == "我的项目"
+
+    def test_partial_path_documents(self):
+        result = humanize_project_name("Documents/my-project")
+        assert result == "my-project"
+
+    # -- _heuristic_decode_project_dir --
+
+    def test_heuristic_strips_users_prefix(self):
+        result = _heuristic_decode_project_dir("-Users-john-Desktop-app")
+        assert result == "app"
+
+    def test_heuristic_home_prefix(self):
+        result = _heuristic_decode_project_dir("-home-user-repos-tool")
+        assert result == "tool"
+
+    def test_heuristic_non_encoded(self):
+        result = _heuristic_decode_project_dir("plain-name")
+        assert result == "plain-name"
+
+    def test_heuristic_empty(self):
+        result = _heuristic_decode_project_dir("")
+        assert result == ""
+
+    # -- build_project_name_mapping --
+
+    def test_build_mapping_from_jsonl(self, tmp_path):
+        projects_dir = tmp_path / ".claude" / "projects" / "-Users-test-Desktop-myapp"
+        projects_dir.mkdir(parents=True)
+        session = projects_dir / "session.jsonl"
+        session.write_text(json.dumps({"cwd": "/Users/test/Desktop/myapp", "type": "human", "message": "hello"}) + "\n")
+
+        mapping = build_project_name_mapping(tmp_path / ".claude")
+        assert "-Users-test-Desktop-myapp" in mapping
+        assert mapping["-Users-test-Desktop-myapp"] == "/Users/test/Desktop/myapp"
+
+    def test_build_mapping_empty(self, tmp_path):
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+        mapping = build_project_name_mapping(claude_dir)
+        assert mapping == {}
+
+    def test_build_mapping_no_cwd(self, tmp_path):
+        projects_dir = tmp_path / ".claude" / "projects" / "proj"
+        projects_dir.mkdir(parents=True)
+        session = projects_dir / "session.jsonl"
+        session.write_text(json.dumps({"type": "human", "message": "hi"}) + "\n")
+
+        mapping = build_project_name_mapping(tmp_path / ".claude")
+        assert "proj" not in mapping
+
+    # -- Regression: heuristic_synthesis should not output encoded paths --
+
+    def test_heuristic_synthesis_no_encoded_paths(self):
+        """Profile output should not contain -Users- encoded paths."""
+        bundle = EvidenceBundle(
+            user_name="David",
+            detected_language="en",
+            active_projects=["my-prototype-5", "personal-memory-system"],
+            project_distribution={"my-prototype-5": 80, "personal-memory-system": 20},
+            topic_keywords={"code": 10, "api": 5},
+        )
+        result = heuristic_synthesis(bundle)
+        assert "-Users-" not in result["profile"]
+        assert "-Users-" not in result["preferences"]
+
+    def test_detect_active_projects_with_mapping(self, tmp_path):
+        """detect_active_projects should return humanized names."""
+        encoded_name = "-Users-test-Desktop-----"
+        projects_dir = tmp_path / ".claude" / "projects" / encoded_name
+        projects_dir.mkdir(parents=True)
+        session = projects_dir / "session.jsonl"
+        session.write_text(json.dumps({"cwd": "/Users/test/Desktop/我的项目"}) + "\n")
+
+        mapping = {encoded_name: "/Users/test/Desktop/我的项目"}
+        result = detect_active_projects(tmp_path / ".claude", days=30, name_mapping=mapping)
+        assert len(result) >= 1
+        assert result[0] == "我的项目"
+
+    def test_history_extractor_normalizes_project_names(self, tmp_path):
+        """HistoryExtractor._process_entry should normalize project paths."""
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+        history = claude_dir / "history.jsonl"
+        entries = [
+            json.dumps({"type": "human", "message": "test", "cwd": "/Users/david/Desktop/my-prototype-5", "timestamp": "2026-01-01T10:00:00"}),
+            json.dumps({"type": "human", "message": "test2", "cwd": "/Users/david/Desktop/my-prototype-5", "timestamp": "2026-01-02T10:00:00"}),
+        ]
+        history.write_text("\n".join(entries))
+
+        extractor = HistoryExtractor(claude_dir)
+        result = extractor.extract()
+        # Should not have "Desktop/my-prototype-5" as key
+        keys = list(result["project_distribution"].keys())
+        for key in keys:
+            assert "Desktop/" not in key
+            assert "/Users/" not in key
+
+
 # ── is_at_default Tests ───────────────────────────────────
 
 class TestIsAtDefault:
@@ -586,10 +753,10 @@ class TestHeuristicSynthesis:
         bundle = EvidenceBundle(
             user_name="小明",
             detected_language="zh",
-            project_distribution={"ego/browser": 80},
+            project_distribution={"webapp/browser": 80},
             topic_keywords={"产品": 30, "PRD": 25},
             avg_message_length=150,
-            active_projects=["ego"],
+            active_projects=["webapp"],
             learning_candidates=[
                 {"type": "correction", "summary": "测试经验", "confidence": "high"},
             ],
