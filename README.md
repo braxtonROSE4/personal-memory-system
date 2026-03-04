@@ -1,6 +1,6 @@
 # Personal Memory System
 
-An AI-powered personal knowledge management framework for Claude Code — giving your AI assistant persistent memory.
+Enable Claude Code cross-project persistent memory. After a one-time installation, there will be globally effective identity injection. Memories, experiences, and lessons learned from various projects can be accumulated in a shared file repository, and this content can be created, read, updated, and deleted (CRUD) in any session of any project.
 
 ## What It Is
 
