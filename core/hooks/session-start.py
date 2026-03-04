@@ -165,6 +165,31 @@ def load_profile(project_dir: Path, lang: str = "en") -> str:
     return result if result else msg("profile_empty", lang)
 
 
+def check_profile_freshness(project_dir: Path, lang: str = "en") -> str:
+    """Check if profile.md is stale (not modified for N days)."""
+    stale_threshold = get_config_value("system.profile_stale_days", 14)
+    profile_file = project_dir / "_me" / "profile.md"
+    if not profile_file.exists():
+        return ""
+    try:
+        mtime = datetime.fromtimestamp(profile_file.stat().st_mtime)
+        days_since = (datetime.now() - mtime).days
+        if days_since >= stale_threshold:
+            if lang == "zh":
+                return (
+                    f"⚠️ 档案新鲜度：_me/profile.md 已 {days_since} 天未更新。"
+                    "对话中如涉及工作重心、负责模块或产品阶段变化，请立即更新。"
+                )
+            else:
+                return (
+                    f"⚠️ Profile freshness: _me/profile.md not updated for {days_since} days. "
+                    "Update it if work focus, responsibilities, or product stage changed."
+                )
+    except OSError:
+        pass
+    return ""
+
+
 def load_style_rules(project_dir: Path, lang: str = "en") -> str:
     """Extract structured style rules from writing-style.md + response-format.md."""
     style_file = project_dir / "_me" / "writing-style.md"
@@ -553,6 +578,7 @@ def format_system_message(
     last_session: str = "",
     index_sync_warning: str = "",
     closing_gaps_warning: str = "",
+    profile_freshness: str = "",
     lang: str = "en",
 ) -> str:
     """Assemble Layer 0 systemMessage."""
@@ -567,6 +593,8 @@ def format_system_message(
     # User profile
     parts.append(msg("section_profile", lang))
     parts.append(profile)
+    if profile_freshness:
+        parts.append(profile_freshness)
     parts.append("")
 
     # Style rules
@@ -698,11 +726,15 @@ def main():
         # 8.5. Bootstrap completion check
         bootstrap_notification = check_bootstrap_complete(project_dir, lang)
 
+        # 8.6. Profile freshness check
+        profile_freshness = check_profile_freshness(project_dir, lang)
+
         # 9. Assemble + truncate
         message = format_system_message(
             profile, style_rules, lessons, preferences,
             domain_summaries, new_files, active_work, pending_learnings,
             last_session, index_sync_warning, closing_gaps_warning,
+            profile_freshness=profile_freshness,
             lang=lang,
         )
 

@@ -158,3 +158,21 @@ SATISFACTION_SIGNALS = [
     r"(?:exactly (?:what I (?:wanted|needed)|right|that)|that's (?:exactly |precisely )?(?:it|right|what I))",
     r"(?:great|good|nice|impressive) (?:work|job|output|result)",
 ]
+
+# ── profile_update patterns ──────────────────────────────
+
+PROFILE_UPDATE_PATTERNS = [
+    # Work focus changes
+    r"(?:now|currently|recently|this week|this month)\s+(?:focusing|working|mainly)\s+on",
+    r"(?:shifted|moved|changed|switched)\s+(?:my\s+)?(?:focus|priority|attention)\s+to",
+    r"(?:started|beginning|began)\s+(?:working on|doing|handling|leading)",
+    r"(?:my\s+)?(?:main|primary|current)\s+(?:focus|priority|work)\s+(?:is|has been|shifted to)",
+    # Stage transitions
+    r"(?:entered|moved to|started|reached|launched|shipped)\s+(?:V[0-9]+|(?:the\s+)?(?:next|new)\s+(?:phase|stage))",
+    r"V[0-9]+\s+(?:started|launched|shipped|completed|done|finished)",
+    r"(?:product|project)\s+(?:entered|moved to|reached|completed)\s+.{2,30}(?:phase|stage)",
+    # Responsibility changes
+    r"(?:took over|now responsible for|picked up|added)\s+.{2,30}(?:module|feature|area|domain)",
+    r"(?:no longer|stopped|handed off|transferred)\s+(?:responsible for|handling|managing)",
+    r"(?:my\s+)?(?:role|responsibilities|duties)\s+(?:changed|shifted|expanded|narrowed)",
+]

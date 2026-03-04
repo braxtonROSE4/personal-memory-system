@@ -44,4 +44,5 @@ def load_patterns(lang: str = "en") -> dict:
         "score_exclude_after": mod.SCORE_EXCLUDE_AFTER,
         "frustration": mod.FRUSTRATION_SIGNALS,
         "satisfaction": mod.SATISFACTION_SIGNALS,
+        "profile_update": mod.PROFILE_UPDATE_PATTERNS,
     }

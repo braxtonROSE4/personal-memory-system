@@ -37,12 +37,14 @@ GROUP_CONFIDENCE = {
     "cognitive_shift": "medium",
     "method_discovery": "medium",
     "anti_pattern": "medium",
+    "profile_update": "medium",
 }
 
 # Signal type keys used for pattern detection
 SIGNAL_TYPES = [
     "correction", "insight", "error",
     "cognitive_shift", "method_discovery", "anti_pattern",
+    "profile_update",
 ]
 
 

@@ -107,10 +107,12 @@ MESSAGES = {
             "2. **Correction log**: Did you correct your direction, understanding, or approach? Why was it wrong?\n"
             "3. **Method crystallization**: Any reusable methods, frameworks, or processes formed?\n"
             "4. **Pitfall guide**: Any mistakes, wrong turns, or errors? What was the root cause?\n"
+            "5. **Profile freshness**: Did the conversation reveal changes in work focus, new responsibilities, or product stage transitions?\n"
         ),
         "heartbeat_execution": (
             "\n**Execution requirements**:\n"
-            "- If any apply → immediately write to the corresponding file (general → _me/lessons.md, domain → corresponding CLAUDE.md)\n"
+            "- If items 1-4 apply → immediately write to the corresponding file (general → _me/lessons.md, domain → corresponding CLAUDE.md)\n"
+            "- If item 5 applies → update _me/profile.md corresponding section + <!-- last_updated --> date\n"
             '- After writing, use Edit tool to update `"last_review_round"` in current-work.json to the current round\n'
             '- At the end of your reply, inform the user in one sentence: "Also captured a lesson: xxx"\n'
             "- If none apply → only update `\"last_review_round\"` in current-work.json, no need to inform user"
@@ -125,7 +127,9 @@ MESSAGES = {
             "2. **Correction log**: Did you correct your direction, understanding, or approach? Why was it wrong?\n"
             "3. **Method crystallization**: Any reusable methods, frameworks, or processes formed?\n"
             "4. **Pitfall guide**: Any mistakes, wrong turns, or errors? What was the root cause?\n"
-            "→ If lessons found → write to file and update current-work.json last_review_round"
+            "5. **Profile freshness**: Did the conversation reveal changes in work focus, new responsibilities, or product stage transitions?\n"
+            "→ If lessons found → write to file and update current-work.json last_review_round\n"
+            "→ If profile changes detected → update _me/profile.md corresponding section"
         ),
 
         # ── Session end ──────────────────────────────────
@@ -306,12 +310,14 @@ MESSAGES = {
             "2. **纠正记录**：有没有纠正过方向、理解、方案？为什么错了？\n"
             "3. **方法沉淀**：有没有形成可复用的方法、框架、流程？\n"
             "4. **避坑指南**：有没有踩坑、走弯路、犯错？根因是什么？\n"
+            "5. **档案新鲜度**：对话中有没有出现工作重心变化、新负责模块、产品阶段切换？\n"
         ),
         "heartbeat_execution": (
             "\n**执行要求**：\n"
-            "- 如有任何一项 → 立即写入对应文件（通用→_me/lessons.md，领域→对应 CLAUDE.md）\n"
+            "- 如有第 1-4 项 → 立即写入对应文件（通用→_me/lessons.md，领域→对应 CLAUDE.md）\n"
+            "- 如有第 5 项 → 立即更新 _me/profile.md 对应章节 + <!-- last_updated --> 日期\n"
             "- 写入后用 Edit 工具更新 current-work.json 中 `\"last_review_round\"` 为当前轮次\n"
-            '- 在回复末尾用一句话告知用户："顺便沉淀了一条经验：xxx"\n'
+            '- 在回复末尾用一句话告知用户："顺便沉淀了一条经验：xxx" 或 "档案已更新：xxx"\n'
             "- 如无 → 仅更新 current-work.json 中 `\"last_review_round\"`，无需告知用户"
         ),
 
@@ -324,7 +330,9 @@ MESSAGES = {
             "2. **纠正记录**：有没有纠正过方向、理解、方案？为什么错了？\n"
             "3. **方法沉淀**：有没有形成可复用的方法、框架、流程？\n"
             "4. **避坑指南**：有没有踩坑、走弯路、犯错？根因是什么？\n"
-            "→ 如有经验 → 写入文件并更新 current-work.json 的 last_review_round"
+            "5. **档案新鲜度**：对话中有没有出现工作重心变化、新负责模块、产品阶段切换？\n"
+            "→ 如有经验 → 写入文件并更新 current-work.json 的 last_review_round\n"
+            "→ 如有档案变化 → 更新 _me/profile.md 对应章节"
         ),
 
         # ── Session end ──────────────────────────────────
