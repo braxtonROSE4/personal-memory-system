@@ -344,6 +344,7 @@ class TranscriptSampler:
         # Parse selected sessions
         all_user_messages = []
         all_messages_for_analysis = []
+        session_topics = []
         total_length = 0
         msg_count = 0
 
@@ -356,6 +357,18 @@ class TranscriptSampler:
             user_msgs = [m for m in messages if m["role"] == "user" and m["content"].strip()]
             if not user_msgs:
                 continue
+
+            # Extract session topic: first user message + first assistant text
+            first_user = user_msgs[0]["content"].strip()[:200]
+            first_asst = ""
+            for m in messages:
+                if m["role"] == "assistant" and m["content"].strip():
+                    first_asst = m["content"].strip()[:200]
+                    break
+            session_topics.append({
+                "user_intent": first_user,
+                "assistant_summary": first_asst,
+            })
 
             # First 3 + last 3 user messages (intent + conclusion)
             samples = user_msgs[:3] + user_msgs[-3:]
@@ -387,6 +400,7 @@ class TranscriptSampler:
             "sessions_sampled": len(selected),
             "sessions_total": sessions_total,
             "sampled_messages": all_messages_for_analysis,
+            "session_topics": session_topics,
         }
 
     def _parse_session(self, path: Path) -> list[dict]:
@@ -418,6 +432,7 @@ class TranscriptSampler:
         role = None
         content = ""
         timestamp = entry.get("timestamp", "")
+        raw_content_blocks = None
 
         if "type" in entry:
             type_ = entry["type"]
@@ -429,14 +444,29 @@ class TranscriptSampler:
                 return None
             msg = entry.get("message", entry)
             content = self._extract_content(msg)
+            # Preserve raw content blocks for assistant messages (tool_use extraction)
+            if role == "assistant" and isinstance(msg, dict):
+                raw = msg.get("content", [])
+                if isinstance(raw, list):
+                    raw_content_blocks = raw
         elif "role" in entry:
             role = "user" if entry["role"] in ("human", "user") else entry["role"]
             content = self._extract_content(entry)
+            if role == "assistant":
+                raw = entry.get("content", [])
+                if isinstance(raw, list):
+                    raw_content_blocks = raw
 
-        if not role or not content:
+        # Allow assistant messages with only tool_use blocks (no text) to pass through
+        if not role:
+            return None
+        if not content and not raw_content_blocks:
             return None
 
-        return {"role": role, "content": content, "timestamp": timestamp}
+        result = {"role": role, "content": content, "timestamp": timestamp}
+        if raw_content_blocks is not None:
+            result["raw_content_blocks"] = raw_content_blocks
+        return result
 
     def _extract_content(self, msg: dict) -> str:
         """Extract text content from a message object."""
@@ -732,6 +762,155 @@ class StatsExtractor:
         return stats
 
 
+# ── ProjectContextExtractor ──────────────────────────────
+
+class ProjectContextExtractor:
+    """Read CLAUDE.md / README.md from project directories for context."""
+
+    def __init__(self, claude_dir: Path):
+        self.claude_dir = claude_dir
+
+    def extract(self, name_mapping: dict[str, str]) -> dict[str, str]:
+        """Read project descriptions from CLAUDE.md or README.md.
+
+        Args:
+            name_mapping: {encoded_dir_name → real_cwd_path} from build_project_name_mapping()
+
+        Returns:
+            {humanized_project_name: excerpt_text}
+        """
+        result = {}
+        for encoded_name, cwd_path in name_mapping.items():
+            cwd = Path(cwd_path)
+            if not cwd.exists() or not cwd.is_dir():
+                continue
+
+            project_name = humanize_project_name(encoded_name, name_mapping)
+            excerpt = self._read_project_desc(cwd)
+            if excerpt:
+                result[project_name] = excerpt
+
+        return result
+
+    def _read_project_desc(self, cwd: Path) -> str:
+        """Read first 50 lines of CLAUDE.md, fallback to README.md, limit 2000 chars."""
+        for filename in ("CLAUDE.md", "README.md"):
+            filepath = cwd / filename
+            if not filepath.exists():
+                continue
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    lines = []
+                    for i, line in enumerate(f):
+                        if i >= 50:
+                            break
+                        lines.append(line.rstrip())
+                text = "\n".join(lines)
+                if len(text) > 2000:
+                    text = text[:2000] + "..."
+                return text
+            except IOError:
+                continue
+        return ""
+
+
+# ── ToolUsageExtractor ────────────────────────────────────
+
+# File extension → technology mapping
+_EXT_TO_TECH = {
+    "ts": "TypeScript", "tsx": "TypeScript/React", "js": "JavaScript",
+    "jsx": "JavaScript/React", "py": "Python", "rs": "Rust", "go": "Go",
+    "java": "Java", "kt": "Kotlin", "rb": "Ruby", "php": "PHP",
+    "swift": "Swift", "cs": "C#", "cpp": "C++", "c": "C",
+    "vue": "Vue.js", "svelte": "Svelte", "dart": "Dart",
+    "sql": "SQL", "sh": "Shell", "zsh": "Shell",
+    "css": "CSS", "scss": "SCSS", "less": "LESS",
+    "html": "HTML", "md": "Markdown", "json": "JSON", "yaml": "YAML", "yml": "YAML",
+    "toml": "TOML", "xml": "XML",
+}
+
+# Tool → work type mapping
+_TOOL_TO_WORK_TYPE = {
+    "Read": "code_review", "Edit": "coding", "Write": "coding",
+    "Bash": "coding", "Grep": "code_review", "Glob": "code_review",
+    "WebSearch": "research", "WebFetch": "research",
+    "TaskCreate": "planning", "TaskUpdate": "planning", "TaskList": "planning",
+    "EnterPlanMode": "planning", "ExitPlanMode": "planning",
+    "NotebookEdit": "coding",
+    "AskUserQuestion": "collaboration",
+}
+
+
+class ToolUsageExtractor:
+    """Extract tool usage, file extensions, tech stack from assistant messages."""
+
+    def extract(self, all_session_messages: list[list[dict]]) -> dict:
+        """Parse raw_content_blocks from assistant messages.
+
+        Returns:
+            {tool_usage, file_extensions, tech_stack, work_type_signals}
+        """
+        tool_counts: Counter = Counter()
+        ext_counts: Counter = Counter()
+        work_type_counts: Counter = Counter()
+
+        for messages in all_session_messages:
+            for msg in messages:
+                if msg.get("role") != "assistant":
+                    continue
+                raw_blocks = msg.get("raw_content_blocks", [])
+                if not raw_blocks:
+                    continue
+
+                for block in raw_blocks:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") != "tool_use":
+                        continue
+
+                    tool_name = block.get("name", "")
+                    if tool_name:
+                        tool_counts[tool_name] += 1
+                        wtype = _TOOL_TO_WORK_TYPE.get(tool_name, "other")
+                        work_type_counts[wtype] += 1
+
+                    # Extract file extensions from tool input
+                    tool_input = block.get("input", {})
+                    if isinstance(tool_input, dict):
+                        for key in ("file_path", "path", "pattern"):
+                            val = tool_input.get(key, "")
+                            if isinstance(val, str) and "." in val:
+                                ext = self._extract_ext(val)
+                                if ext:
+                                    ext_counts[ext] += 1
+
+        # Build tech_stack from extensions
+        tech_set = set()
+        for ext in ext_counts:
+            if ext in _EXT_TO_TECH:
+                tech_set.add(_EXT_TO_TECH[ext])
+
+        return {
+            "tool_usage": dict(tool_counts.most_common(30)),
+            "file_extensions": dict(ext_counts.most_common(20)),
+            "tech_stack": sorted(tech_set),
+            "work_type_signals": dict(work_type_counts),
+        }
+
+    def _extract_ext(self, path_str: str) -> str:
+        """Extract file extension from a path string."""
+        # Skip glob patterns like *.ts
+        if path_str.startswith("*"):
+            return ""
+        parts = path_str.rsplit(".", 1)
+        if len(parts) == 2:
+            ext = parts[1].lower().split("/")[0].split("\\")[0]
+            # Filter out non-extension strings
+            if ext and len(ext) <= 10 and ext.isalnum():
+                return ext
+        return ""
+
+
 # ── Project Name Normalization ─────────────────────────────────
 
 # Common path prefixes to strip when humanizing project names
@@ -944,8 +1123,11 @@ def run_extraction(
             except (json.JSONDecodeError, IOError):
                 pass
 
+    # Build project name mapping early (needed by ProjectContextExtractor)
+    name_mapping = build_project_name_mapping(claude_dir)
+
     # 1. History extraction
-    print("  [1/5] Scanning history.jsonl...")
+    print("  [1/7] Scanning history.jsonl...")
     history = HistoryExtractor(claude_dir)
     history_data = history.extract()
 
@@ -960,7 +1142,7 @@ def run_extraction(
     print(f"    Found {bundle.total_messages} messages, language: {bundle.detected_language}")
 
     # 2. Transcript sampling
-    print("  [2/5] Sampling session transcripts...")
+    print("  [2/7] Sampling session transcripts...")
     sampler = TranscriptSampler(claude_dir, max_sessions=max_sessions)
     sample_data = sampler.sample()
 
@@ -968,27 +1150,43 @@ def run_extraction(
     bundle.avg_message_length = sample_data["avg_message_length"]
     bundle.sessions_sampled = sample_data["sessions_sampled"]
     bundle.sessions_total = sample_data["sessions_total"]
+    bundle.session_topics = sample_data.get("session_topics", [])
 
     print(f"    Sampled {bundle.sessions_sampled} / {bundle.sessions_total} sessions")
 
     # 3. Learning extraction
-    print("  [3/5] Extracting learning signals...")
+    print("  [3/7] Extracting learning signals...")
     learner = LearningExtractor()
     bundle.learning_candidates = learner.extract(sample_data.get("sampled_messages", []))
     print(f"    Found {len(bundle.learning_candidates)} learning candidates")
 
     # 4. Plan extraction
-    print("  [4/5] Scanning plan files...")
+    print("  [4/7] Scanning plan files...")
     plans = PlanExtractor(claude_dir)
     bundle.plan_summaries = plans.extract()
     print(f"    Found {len(bundle.plan_summaries)} plan summaries")
 
     # 5. Stats + active projects
-    print("  [5/5] Reading usage stats...")
+    print("  [5/7] Reading usage stats...")
     stats = StatsExtractor(claude_dir)
     bundle.usage_stats = stats.extract()
-    name_mapping = build_project_name_mapping(claude_dir)
     bundle.active_projects = detect_active_projects(claude_dir, name_mapping=name_mapping)
     print(f"    Active projects (recent 2 weeks): {len(bundle.active_projects)}")
+
+    # 6. Project context extraction
+    print("  [6/7] Reading project CLAUDE.md files...")
+    proj_ctx = ProjectContextExtractor(claude_dir)
+    bundle.project_contexts = proj_ctx.extract(name_mapping)
+    print(f"    Found descriptions for {len(bundle.project_contexts)} projects")
+
+    # 7. Tool usage extraction
+    print("  [7/7] Analyzing tool usage patterns...")
+    tool_ext = ToolUsageExtractor()
+    tool_data = tool_ext.extract(sample_data.get("sampled_messages", []))
+    bundle.tool_usage = tool_data["tool_usage"]
+    bundle.file_extensions = tool_data["file_extensions"]
+    bundle.tech_stack = tool_data["tech_stack"]
+    bundle.work_type_signals = tool_data["work_type_signals"]
+    print(f"    Tech stack: {', '.join(bundle.tech_stack[:5]) or 'none detected'}")
 
     return bundle

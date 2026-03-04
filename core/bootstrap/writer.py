@@ -71,6 +71,123 @@ def write_preferences(install_dir: Path, content: str, lang: str = "en") -> dict
     return _safe_write(file_path, content, lang, "preferences.md")
 
 
+def write_domain_lessons(
+    install_dir: Path, domain: str, lessons: list[dict], lang: str = "zh"
+) -> dict:
+    """Append classified lessons to a domain CLAUDE.md lesson table.
+
+    Safety rules:
+    1. Target CLAUDE.md must exist
+    2. Finds lesson table by searching for prefix-numbered rows or dividers
+       after an "经验教训" section heading
+    3. Replaces placeholder rows (_待补充_) first, then appends remaining
+    4. Uses 4-column format: | 编号 | 经验 | 来源 | 影响 |
+    5. Deduplicates against existing entries
+
+    Args:
+        install_dir: PMS install directory.
+        domain: Domain key ("product" or "growth").
+        lessons: List of learning candidate dicts.
+        lang: Language (zh/en).
+
+    Returns:
+        {"file": str, "action": str, "reason": str}
+    """
+    from .classifier import DOMAIN_TARGETS, deduplicate_against_file
+
+    target_info = DOMAIN_TARGETS.get(domain)
+    if not target_info:
+        return {
+            "file": f"{domain}/CLAUDE.md",
+            "action": "skipped",
+            "reason": f"unknown domain: {domain}",
+        }
+
+    file_path = install_dir / target_info["path"]
+    prefix = target_info["prefix"]
+    display_path = target_info["path"]
+
+    if not file_path.exists():
+        return {"file": display_path, "action": "skipped", "reason": "file does not exist"}
+
+    if not lessons:
+        return {"file": display_path, "action": "skipped", "reason": "no lessons to write"}
+
+    # Deduplicate against existing entries
+    filtered, next_id = deduplicate_against_file(lessons, file_path, prefix)
+    if not filtered:
+        return {"file": display_path, "action": "skipped", "reason": "all lessons already exist"}
+
+    try:
+        content = file_path.read_text(encoding="utf-8")
+        lines = content.split("\n")
+
+        # Build new rows (4-column format: | 编号 | 经验 | 来源 | 影响 |)
+        new_rows = []
+        current_id = next_id
+        for lesson in filtered:
+            summary = lesson.get("summary", "").replace("|", "\\|")[:120]
+            source = "bootstrap分析"
+            impact = lesson.get("type", "unknown").replace("|", "\\|")
+            new_rows.append(f"| {prefix}{current_id} | {summary} | {source} | {impact} |")
+            current_id += 1
+
+        # Find placeholder rows to replace
+        placeholder_indices = []
+        last_entry_idx = None
+        first_divider_after_lessons = None
+
+        in_lesson_section = False
+        for i, line in enumerate(lines):
+            # Detect lesson section heading
+            if "经验教训" in line or "Lessons" in line:
+                in_lesson_section = True
+
+            if in_lesson_section:
+                # Track table dividers
+                if re.match(r'^\|\s*-+\s*\|', line) and first_divider_after_lessons is None:
+                    first_divider_after_lessons = i
+
+                # Track placeholder rows
+                if re.match(rf'^\|\s*{re.escape(prefix)}\d+\s*\|', line):
+                    if "_待补充_" in line or "| TBD |" in line or "| _TBD_ |" in line:
+                        placeholder_indices.append(i)
+                    last_entry_idx = i
+
+        if first_divider_after_lessons is None and last_entry_idx is None:
+            return {"file": display_path, "action": "skipped", "reason": "lesson table not found"}
+
+        # Replace placeholders first, then append remaining
+        rows_to_insert = list(new_rows)
+        for ph_idx in placeholder_indices:
+            if rows_to_insert:
+                lines[ph_idx] = rows_to_insert.pop(0)
+
+        # Append remaining rows after the last entry
+        if rows_to_insert:
+            if last_entry_idx is not None:
+                insert_pos = last_entry_idx + 1
+            elif first_divider_after_lessons is not None:
+                insert_pos = first_divider_after_lessons + 1
+            else:
+                insert_pos = len(lines)
+
+            lines = lines[:insert_pos] + rows_to_insert + lines[insert_pos:]
+
+        new_content = "\n".join(lines)
+        file_path.write_text(new_content, encoding="utf-8")
+
+        row_count = len(new_rows)
+        return {
+            "file": display_path,
+            "action": "written",
+            "reason": f"added {row_count} lessons ({prefix}{next_id}-{prefix}{current_id - 1})",
+        }
+
+    except IOError as e:
+        return {"file": display_path, "action": "error", "reason": str(e)}
+
+
 def write_lessons(install_dir: Path, lesson_rows: str, lang: str = "en") -> dict:
     """Append lesson rows to lessons.md if still at default.
 
@@ -216,11 +333,14 @@ def _merge_profile(original: str, new_content: str, lang: str) -> str:
     """Merge profile content preserving the header."""
     lines = original.split("\n")
 
-    # Find header (everything before ## 基本信息 / ## Basic Information)
+    # Find header (everything before first ## section)
     header_lines = []
     body_start = 0
     for i, line in enumerate(lines):
-        if line.startswith("## ") and ("基本信息" in line or "Basic Information" in line):
+        if line.startswith("## ") and (
+            "基本信息" in line or "Basic Information" in line
+            or "产品与项目" in line or "Products" in line
+        ):
             body_start = i
             break
         header_lines.append(line)

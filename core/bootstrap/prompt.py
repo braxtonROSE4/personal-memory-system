@@ -10,6 +10,8 @@ Fallback: If claude -p fails, use Python heuristics for basic profile.
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,13 +30,31 @@ def build_system_prompt(lang: str = "en") -> str:
 
 你必须输出一个 JSON 对象，包含以下 key：
 
-1. `profile` — 用户档案（Markdown 格式），包含：
-   - 姓名（从证据中获取）
-   - 角色（从项目分布和话题推断）
-   - 公司/产品（从项目名和对话内容推断）
-   - 当前阶段（从活跃项目推断）
-   - 负责板块（从项目分布推断）
-   - 当前工作重心（从最近活跃项目推断）
+1. `profile` — 用户档案（Markdown 格式），结构如下：
+
+### 基本信息
+- 姓名（从证据中获取）
+- 角色（细化到领域，如"AI 产品经理"、"全栈开发者"、"增长负责人"。从 PROJECT DESCRIPTIONS、TOPIC KEYWORDS、WORK TYPE DISTRIBUTION 综合推断）
+- 当前阶段（从活跃项目推断）
+
+### 产品与项目
+每项目一条，含一句话描述。**必须优先用 PROJECT DESCRIPTIONS 中的 CLAUDE.md 内容**来写项目描述。没有 CLAUDE.md 的项目尝试从 SESSION TOPICS 推断。实在推断不出则只保留项目名。
+
+### 当前工作重心
+从 SESSION TOPICS + 活跃项目推断具体描述。
+
+### 工作模式
+从 WORK TYPE DISTRIBUTION 推断时间分配百分比。分类名用贴合角色的中文（如"编码开发"、"文档写作"、"市场调研"），不要用 coding/research 等技术术语。
+
+### 角色特定章节（可选）
+根据推断出的角色，添加一个适配的章节：
+- 开发者/工程师 → "## 技术栈与工具"
+- 产品经理 → "## 产品方法论与领域"
+- 设计师 → "## 设计工具与方法"
+- 市场/增长 → "## 渠道与工具"
+- 数据分析 → "## 分析工具与数据"
+- 创始人/综合 → "## 核心能力"
+- 如果角色不确定 → 不添加此章节
 
 2. `writing_style` — 写作风格分析（Markdown 格式），包含：
    - 一句话概括用户的写作风格
@@ -45,18 +65,33 @@ def build_system_prompt(lang: str = "en") -> str:
    - 内容偏好
    - 工具偏好
 
-4. `lessons` — 经验教训表格行（Markdown 表格行格式），每行：
+4. `lessons` — 通用经验教训表格行（Markdown 表格行格式），每行：
    `| G编号 | 经验内容 | bootstrap分析 | 适用场景 | 关键词1,关键词2 |`
+   注意：只包含跨领域通用的经验。领域专属经验放在 domain_lessons 中。
+
+5. `domain_lessons` — 领域分类的经验教训（JSON 对象），结构：
+   {
+     "product": [{"summary": "经验内容", "type": "类型", "source": "bootstrap分析"}],
+     "growth": [{"summary": "经验内容", "type": "类型", "source": "bootstrap分析"}]
+   }
+
+   分类标准：
+   - product: 关于 PRD 写作、产品设计、功能设计、信息架构、用户流程、异常处理
+   - growth: 关于用户获取、SEO、营销、转化、留存、增长策略
+   - 跨领域通用的保留在 lessons（不放 domain_lessons）
+   - 所有 high/medium confidence 的候选都应该出现在某个桶中
 
 ## 关键约束
 
 - 只基于提供的证据推断，不确定的写 "TBD"
 - 用中文输出所有内容
-- profile 中的 Markdown 结构必须匹配模板格式
 - 不要编造不存在的信息
 - 经验教训只提取有高置信度证据支持的
-- 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高。历史分析结果应该补充和验证用户自述，而不是覆盖。
-- 项目名称已经过预处理，如仍看到类似文件路径（如 /Users/xxx/... 或 -Users-xxx-...）的名称，请提取有意义的项目名部分
+- 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高
+- 必须参考 PROJECT DESCRIPTIONS 写项目描述，没有 CLAUDE.md 的项目尝试从 SESSION TOPICS 推断
+- 工作模式的分类名要贴合用户角色（不用 coding/research 这种开发者术语）
+- 角色特定章节是可选的，只在有足够证据时添加
+- 项目名称已经过预处理，如仍看到类似文件路径的名称，请提取有意义的项目名部分
 - 输出纯 JSON，不要加 markdown 代码块标记"""
 
     return """You are a user profile analysis expert. Your task is to infer and generate a user profile based on evidence from the user's conversation history with Claude Code.
@@ -65,13 +100,31 @@ def build_system_prompt(lang: str = "en") -> str:
 
 You must output a JSON object with these keys:
 
-1. `profile` — User profile (Markdown format) containing:
-   - Name (from evidence)
-   - Role (inferred from project distribution and topics)
-   - Company/Product (inferred from project names and conversation content)
-   - Current Stage (inferred from active projects)
-   - Areas of Responsibility (inferred from project distribution)
-   - Current Work Focus (inferred from recently active projects)
+1. `profile` — User profile (Markdown format) with this structure:
+
+### Basic Information
+- Name (from evidence)
+- Role (specific to domain, e.g. "AI Product Manager", "Full-stack Developer", "Growth Lead". Infer from PROJECT DESCRIPTIONS, TOPIC KEYWORDS, WORK TYPE DISTRIBUTION)
+- Current Stage (inferred from active projects)
+
+### Products & Projects
+One line per project with a one-sentence description. **Must use PROJECT DESCRIPTIONS (CLAUDE.md content) as primary source.** For projects without CLAUDE.md, try to infer from SESSION TOPICS. If nothing can be inferred, keep the project name only.
+
+### Current Work Focus
+Infer specific description from SESSION TOPICS + active projects.
+
+### Work Pattern
+Infer time allocation percentages from WORK TYPE DISTRIBUTION. Use role-appropriate category names (e.g. "coding", "writing", "research"), not raw internal labels.
+
+### Role-specific Section (optional)
+Based on inferred role, add one fitting section:
+- Developer/Engineer → "## Tech Stack & Tools"
+- Product Manager → "## Product Methods & Domain"
+- Designer → "## Design Tools & Methods"
+- Marketing/Growth → "## Channels & Tools"
+- Data Analyst → "## Analytics Tools & Data"
+- Founder/Generalist → "## Core Competencies"
+- If role is uncertain → don't add this section
 
 2. `writing_style` — Writing style analysis (Markdown format) containing:
    - One-line style summary
@@ -84,16 +137,31 @@ You must output a JSON object with these keys:
 
 4. `lessons` — Lesson table rows (Markdown table row format), each row:
    `| G{number} | Lesson content | bootstrap analysis | Applicable scenario | keyword1,keyword2 |`
+   Note: Only include cross-domain general lessons. Domain-specific lessons go in domain_lessons.
+
+5. `domain_lessons` — Domain-classified lessons (JSON object), structure:
+   {
+     "product": [{"summary": "lesson content", "type": "type", "source": "bootstrap analysis"}],
+     "growth": [{"summary": "lesson content", "type": "type", "source": "bootstrap analysis"}]
+   }
+
+   Classification criteria:
+   - product: About PRD writing, product design, feature design, information architecture, user flows
+   - growth: About user acquisition, SEO, marketing, conversion, retention, growth strategy
+   - Cross-domain general lessons stay in lessons (not in domain_lessons)
+   - All high/medium confidence candidates should appear in some bucket
 
 ## Key Constraints
 
 - Only infer from provided evidence, use "TBD" for uncertain items
 - Output in English
-- Profile Markdown structure must match the template format
 - Do not fabricate information that doesn't exist in the evidence
 - Only extract lessons with high-confidence evidence support
-- If the evidence contains a "USER SELF-DESCRIPTION" section, this is information the user filled in directly and has the highest priority. History analysis should supplement and validate the user's self-description, not override it.
-- Project names have been pre-processed. If you still see file-path-like names (e.g., /Users/xxx/... or -Users-xxx-...), extract the meaningful project name part
+- If the evidence contains a "USER SELF-DESCRIPTION" section, this has highest priority
+- Must reference PROJECT DESCRIPTIONS for project descriptions
+- Work pattern categories should be role-appropriate, not raw internal labels
+- Role-specific section is optional, only add when there's sufficient evidence
+- Project names have been pre-processed; extract meaningful parts from any remaining path-like names
 - Output pure JSON, do not add markdown code block markers"""
 
 
@@ -105,8 +173,9 @@ def build_user_prompt(evidence: EvidenceBundle) -> str:
 
 {context}
 
-Output a JSON object with keys: profile, writing_style, preferences, lessons.
-Each value should be a string containing properly formatted Markdown content.
+Output a JSON object with keys: profile, writing_style, preferences, lessons, domain_lessons.
+Each value should be a string containing properly formatted Markdown content,
+except domain_lessons which should be a JSON object.
 Output ONLY the JSON object, no other text."""
 
     return prompt
@@ -134,11 +203,15 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
 {user_prompt}"""
 
     try:
+        # Unset CLAUDECODE to allow invocation from within a Claude Code session
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
         result = subprocess.run(
             ["claude", "-p", full_prompt, "--output-format", "json"],
             capture_output=True,
             text=True,
             timeout=120,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
 
         if result.returncode != 0:
@@ -215,7 +288,6 @@ def _extract_json_from_text(text: str) -> Optional[dict]:
         pass
 
     # Try to find JSON block in markdown code fence
-    import re
     json_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
     if json_match:
         try:
@@ -249,57 +321,78 @@ def _extract_json_from_text(text: str) -> Optional[dict]:
 
 # ── Fallback: Python heuristic synthesis ──────────────────
 
+# Role key → internal identifier mapping
+_ROLE_KEYS = {
+    "developer": "developer",
+    "product_manager": "product_manager",
+    "designer": "designer",
+    "data_analyst": "data_analyst",
+    "founder": "founder",
+    "researcher": "researcher",
+    "growth": "growth",
+}
+
+
 def heuristic_synthesis(evidence: EvidenceBundle) -> dict:
     """Fallback when claude -p is unavailable: generate basic profile from evidence.
 
     When user_seeds are available, they override inferred values.
 
-    Returns dict with keys: profile, writing_style, preferences, lessons
+    Returns dict with keys: profile, writing_style, preferences, lessons, domain_lessons
     """
     lang = evidence.detected_language
     seeds = evidence.user_seeds
 
-    # Infer role from project distribution and keywords
-    role = _infer_role(evidence, lang)
-    focus_areas = _infer_focus_areas(evidence, lang)
-    products = _infer_products(evidence)
+    # Infer role (returns both key and label)
+    role_key, role_label = _infer_role(evidence, lang)
 
     # Seeds override heuristic inference
     if seeds:
         if seeds.get("role_and_context"):
-            # Try to extract role keyword from user's description
             role_text = seeds["role_and_context"]
-            role_override = _extract_role_from_seeds(role_text, lang)
-            if role_override:
-                role = role_override
+            override_key, override_label = _extract_role_from_seeds(role_text, lang)
+            if override_label:
+                role_key = override_key
+                role_label = override_label
 
-        if seeds.get("work_activities"):
-            # Use work activities as focus areas if available
-            activities = seeds["work_activities"].strip()
-            if activities:
-                focus_areas = [activities]
+    # Build profile sections
+    projects_section = _build_projects_section(evidence, lang, seeds)
+    work_focus = _infer_work_focus(evidence, lang, seeds)
+    work_pattern = _infer_work_pattern(evidence, lang)
+    role_specific = _build_role_specific_section(evidence, role_key, lang)
+
+    # Classify learning candidates into domain buckets (LLM semantic → keyword fallback)
+    from .classifier import classify_lessons_semantic
+    classified = classify_lessons_semantic(evidence.learning_candidates)
 
     if lang == "zh":
-        profile = _build_profile_zh(evidence, role, focus_areas, products, seeds)
+        profile = _build_profile_zh(evidence, role_label, projects_section, work_focus, work_pattern, role_specific, seeds)
         style = _build_style_zh(evidence, seeds)
         prefs = _build_preferences_zh(evidence, seeds)
-        lessons = _build_lessons_zh(evidence)
+        lessons = _build_lessons_rows(classified["general"], lang="zh")
     else:
-        profile = _build_profile_en(evidence, role, focus_areas, products, seeds)
+        profile = _build_profile_en(evidence, role_label, projects_section, work_focus, work_pattern, role_specific, seeds)
         style = _build_style_en(evidence, seeds)
         prefs = _build_preferences_en(evidence, seeds)
-        lessons = _build_lessons_en(evidence)
+        lessons = _build_lessons_rows(classified["general"], lang="en")
 
     return {
         "profile": profile,
         "writing_style": style,
         "preferences": prefs,
         "lessons": lessons,
+        "domain_lessons": {
+            "product": classified["product"],
+            "growth": classified["growth"],
+        },
     }
 
 
-def _infer_role(evidence: EvidenceBundle, lang: str) -> str:
-    """Infer user role from keywords and projects."""
+def _infer_role(evidence: EvidenceBundle, lang: str) -> tuple[str, str]:
+    """Infer user role from keywords, projects, and work type signals.
+
+    Returns: (role_key, role_label)
+    """
     kw = evidence.topic_keywords
 
     role_signals = {
@@ -310,6 +403,7 @@ def _infer_role(evidence: EvidenceBundle, lang: str) -> str:
         "designer": ["design", "ui", "ux", "figma", "layout", "设计", "界面"],
         "data_analyst": ["data", "analysis", "dashboard", "metrics", "数据", "分析", "指标"],
         "founder": ["startup", "growth", "strategy", "market", "创业", "增长", "策略", "市场"],
+        "growth": ["growth", "seo", "marketing", "acquisition", "增长", "获客", "SEO", "营销"],
     }
 
     role_scores = {}
@@ -318,8 +412,23 @@ def _infer_role(evidence: EvidenceBundle, lang: str) -> str:
         if score > 0:
             role_scores[role] = score
 
+    # Boost from work_type_signals
+    wts = evidence.work_type_signals
+    if wts:
+        total = sum(wts.values()) or 1
+        coding_pct = (wts.get("coding", 0) + wts.get("code_review", 0)) / total
+        research_pct = wts.get("research", 0) / total
+        planning_pct = wts.get("planning", 0) / total
+
+        if coding_pct > 0.5:
+            role_scores["developer"] = role_scores.get("developer", 0) + 50
+        if planning_pct > 0.3:
+            role_scores["product_manager"] = role_scores.get("product_manager", 0) + 20
+        if research_pct > 0.3:
+            role_scores["researcher"] = role_scores.get("researcher", 0) + 15
+
     if not role_scores:
-        return "TBD"
+        return ("unknown", "TBD")
 
     top_role = max(role_scores, key=role_scores.get)
 
@@ -329,13 +438,18 @@ def _infer_role(evidence: EvidenceBundle, lang: str) -> str:
         "designer": "Designer" if lang == "en" else "设计师",
         "data_analyst": "Data Analyst" if lang == "en" else "数据分析师",
         "founder": "Founder / Entrepreneur" if lang == "en" else "创始人/创业者",
+        "researcher": "Researcher" if lang == "en" else "研究员",
+        "growth": "Growth Lead" if lang == "en" else "增长负责人",
     }
 
-    return role_labels.get(top_role, "TBD")
+    return (top_role, role_labels.get(top_role, "TBD"))
 
 
-def _extract_role_from_seeds(role_text: str, lang: str) -> str:
-    """Try to extract a role label from user's self-description text."""
+def _extract_role_from_seeds(role_text: str, lang: str) -> tuple[str, str]:
+    """Try to extract a role label from user's self-description text.
+
+    Returns: (role_key, role_label) or ("", "") if no match.
+    """
     text_lower = role_text.lower()
 
     role_patterns = {
@@ -345,6 +459,7 @@ def _extract_role_from_seeds(role_text: str, lang: str) -> str:
         "data_analyst": ["data analyst", "data scientist", "数据分析", "数据"],
         "founder": ["founder", "ceo", "cto", "co-founder", "创始人", "创业"],
         "researcher": ["researcher", "research", "研究员", "研究"],
+        "growth": ["growth", "增长", "marketing", "营销"],
     }
 
     role_labels = {
@@ -354,106 +469,331 @@ def _extract_role_from_seeds(role_text: str, lang: str) -> str:
         "data_analyst": "Data Analyst" if lang == "en" else "数据分析师",
         "founder": "Founder / Entrepreneur" if lang == "en" else "创始人/创业者",
         "researcher": "Researcher" if lang == "en" else "研究员",
+        "growth": "Growth Lead" if lang == "en" else "增长负责人",
     }
 
     for role_key, patterns in role_patterns.items():
         for pattern in patterns:
             if pattern in text_lower:
-                return role_labels[role_key]
+                return (role_key, role_labels[role_key])
+
+    return ("", "")
+
+
+# ── Project description helpers ──────────────────────────
+
+def _extract_first_description_line(context_text: str) -> str:
+    """Extract the first meaningful description line from a CLAUDE.md excerpt."""
+    if not context_text:
+        return ""
+
+    # Patterns to skip (instructions, meta-text, not descriptions)
+    _SKIP_PATTERNS = [
+        "provides guidance",
+        "instructions for",
+        "this file",
+        "在你完成",
+        "你必须",
+        "你应该",
+        "please follow",
+        "must follow",
+        "DO NOT",
+    ]
+
+    # First pass: look for a non-heading, non-comment, non-meta body line
+    for line in context_text.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            continue
+        if stripped.startswith(">") or stripped.startswith("<!--"):
+            continue
+        if stripped.startswith("---") or stripped.startswith("```"):
+            continue
+        if stripped.startswith("- `") or stripped.startswith("* `"):
+            continue
+        if len(stripped) <= 5:
+            continue
+        # Skip instruction-like lines
+        if any(p.lower() in stripped.lower() for p in _SKIP_PATTERNS):
+            continue
+        return stripped[:150]
+
+    # Fallback: use first heading text as description
+    for line in context_text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            if len(heading) > 3 and heading.upper() != "CLAUDE.MD":
+                return heading[:150]
 
     return ""
 
 
-def _infer_focus_areas(evidence: EvidenceBundle, lang: str) -> list[str]:
-    """Infer areas of focus from active projects."""
-    if not evidence.active_projects:
-        return ["TBD"]
-    # Deduplicate and filter placeholder-like names
+def _build_projects_section(evidence: EvidenceBundle, lang: str, seeds: dict = None) -> str:
+    """Build the products & projects section with three-level fallback."""
+    seeds = seeds or {}
+    projects = []
     seen = set()
-    result = []
-    for p in evidence.active_projects[:5]:
-        normalized = p.strip()
-        if not normalized or normalized in seen:
-            continue
-        seen.add(normalized)
-        result.append(normalized)
-    return result if result else ["TBD"]
 
-
-def _infer_products(evidence: EvidenceBundle) -> list[str]:
-    """Infer product names from project distribution."""
-    products = []
-    seen = set()
-    for project in list(evidence.project_distribution.keys())[:5]:
-        # project is already humanized at this point (no longer a path)
-        name = project.split("/")[-1] if "/" in project else project
+    # Collect all known project names
+    all_projects = []
+    for p in evidence.active_projects:
+        if p not in seen:
+            seen.add(p)
+            all_projects.append(p)
+    for p in evidence.project_distribution:
+        name = p.split("/")[-1] if "/" in p else p
         name = name.strip()
-        if name and len(name) > 1 and name not in (".claude", "tmp", "temp") and name not in seen:
+        if name and name not in seen and name not in (".claude", "tmp", "temp") and len(name) > 1:
             seen.add(name)
-            products.append(name)
-    return products[:3] if products else ["TBD"]
+            all_projects.append(name)
+
+    if not all_projects:
+        return "- TBD"
+
+    for proj_name in all_projects[:8]:
+        desc = _get_project_description(evidence, proj_name, lang)
+        if desc:
+            projects.append(f"- **{proj_name}**: {desc}")
+        else:
+            projects.append(f"- **{proj_name}**")
+
+    return "\n".join(projects)
 
 
-def _build_profile_zh(evidence: EvidenceBundle, role: str, focus: list, products: list, seeds: dict = None) -> str:
+def _get_project_description(evidence: EvidenceBundle, proj_name: str, lang: str) -> str:
+    """Three-level fallback for project description.
+
+    1. project_contexts (CLAUDE.md) → extract first description line
+    2. session_topics → infer from user intents mentioning this project
+    3. bare name (return empty)
+    """
+    # Level 1: CLAUDE.md excerpt
+    ctx = evidence.project_contexts.get(proj_name, "")
+    if ctx:
+        desc = _extract_first_description_line(ctx)
+        if desc:
+            return desc
+
+    # Level 2: session topics inference (check if project name appears in intents)
+    if evidence.session_topics:
+        for topic in evidence.session_topics[:15]:
+            intent = topic.get("user_intent", "").lower()
+            if proj_name.lower() in intent:
+                summary = topic.get("assistant_summary", "")
+                if summary:
+                    return summary[:100]
+
+    # Level 3: bare name
+    return ""
+
+
+def _infer_work_focus(evidence: EvidenceBundle, lang: str, seeds: dict = None) -> str:
+    """Infer current work focus from session topics and active projects."""
+    seeds = seeds or {}
+    if seeds.get("work_activities"):
+        return seeds["work_activities"]
+
+    if evidence.session_topics:
+        # Take up to 3 most recent session topics, skip system-generated ones
+        focus_items = []
+        for topic in evidence.session_topics[:10]:
+            intent = topic.get("user_intent", "").strip()
+            if not intent or len(intent) <= 10:
+                continue
+            # Skip system-generated messages
+            if "Caveat:" in intent or "DO NOT respond" in intent:
+                continue
+            focus_items.append(f"- {intent[:100]}")
+            if len(focus_items) >= 3:
+                break
+        if focus_items:
+            return "\n".join(focus_items)
+
+    if evidence.active_projects:
+        prefix = "主要工作在" if lang == "zh" else "Primarily working on"
+        return f"- {prefix} {', '.join(evidence.active_projects[:3])}"
+
+    return "- TBD"
+
+
+def _infer_work_pattern(evidence: EvidenceBundle, lang: str) -> str:
+    """Infer work pattern percentages from work_type_signals."""
+    wts = evidence.work_type_signals
+    if not wts:
+        return "- TBD"
+
+    total = sum(wts.values())
+    if total == 0:
+        return "- TBD"
+
+    # Map internal labels to role-appropriate Chinese/English names
+    label_map_zh = {
+        "coding": "编码开发",
+        "code_review": "代码审阅",
+        "research": "调研分析",
+        "planning": "规划设计",
+        "collaboration": "协作沟通",
+        "other": "其他",
+    }
+    label_map_en = {
+        "coding": "Coding & development",
+        "code_review": "Code review",
+        "research": "Research & analysis",
+        "planning": "Planning & design",
+        "collaboration": "Collaboration",
+        "other": "Other",
+    }
+
+    label_map = label_map_zh if lang == "zh" else label_map_en
+
+    sorted_types = sorted(wts.items(), key=lambda x: x[1], reverse=True)
+    lines = []
+    for wtype, count in sorted_types:
+        pct = count / total * 100
+        if pct < 3:
+            continue
+        label = label_map.get(wtype, wtype)
+        lines.append(f"- {label} {pct:.0f}%")
+
+    return "\n".join(lines) if lines else "- TBD"
+
+
+def _build_role_specific_section(evidence: EvidenceBundle, role_key: str, lang: str) -> str:
+    """Build the optional role-specific section based on inferred role."""
+    if role_key == "developer":
+        return _build_tech_stack_section(evidence, lang)
+    elif role_key == "product_manager":
+        return _build_product_domain_section(evidence, lang)
+    elif role_key == "designer":
+        return _build_design_section(evidence, lang)
+    elif role_key in ("growth", "founder"):
+        return _build_core_competencies_section(evidence, lang)
+    elif role_key == "data_analyst":
+        return _build_analytics_section(evidence, lang)
+    else:
+        return ""
+
+
+def _build_tech_stack_section(evidence: EvidenceBundle, lang: str) -> str:
+    """Build tech stack section for developers."""
+    items = []
+    if evidence.tech_stack:
+        items = evidence.tech_stack[:10]
+    elif evidence.file_extensions:
+        # Fallback: infer from extensions
+        from .extractor import _EXT_TO_TECH
+        tech_set = set()
+        for ext in list(evidence.file_extensions.keys())[:10]:
+            if ext in _EXT_TO_TECH:
+                tech_set.add(_EXT_TO_TECH[ext])
+        items = sorted(tech_set)
+
+    if not items:
+        return ""
+
+    heading = "## 技术栈与工具" if lang == "zh" else "## Tech Stack & Tools"
+    return f"\n{heading}\n\n- {', '.join(items)}"
+
+
+def _build_product_domain_section(evidence: EvidenceBundle, lang: str) -> str:
+    """Build product domain section for PMs."""
+    # Infer from keywords
+    kw = evidence.topic_keywords
+    if not kw:
+        return ""
+    heading = "## 产品方法论与领域" if lang == "zh" else "## Product Methods & Domain"
+    return f"\n{heading}\n\n- TBD"
+
+
+def _build_design_section(evidence: EvidenceBundle, lang: str) -> str:
+    heading = "## 设计工具与方法" if lang == "zh" else "## Design Tools & Methods"
+    return f"\n{heading}\n\n- TBD"
+
+
+def _build_core_competencies_section(evidence: EvidenceBundle, lang: str) -> str:
+    heading = "## 核心能力" if lang == "zh" else "## Core Competencies"
+    return f"\n{heading}\n\n- TBD"
+
+
+def _build_analytics_section(evidence: EvidenceBundle, lang: str) -> str:
+    heading = "## 分析工具与数据" if lang == "zh" else "## Analytics Tools & Data"
+    return f"\n{heading}\n\n- TBD"
+
+
+# ── Profile builders ──────────────────────────────────────
+
+def _build_profile_zh(evidence, role, projects_section, work_focus, work_pattern, role_specific, seeds=None):
     seeds = seeds or {}
     name = evidence.user_name or seeds.get("name", "") or "TBD"
-    product_str = ", ".join(products) if products[0] != "TBD" else "TBD"
-    focus_str = "\n".join(f"- {f}" for f in focus)
 
-    # Seeds can provide richer context
     context_line = ""
     if seeds.get("role_and_context"):
         context_line = f"\n<!-- 用户自述：{seeds['role_and_context']} -->"
 
-    work_focus = focus_str
-    if seeds.get("work_activities"):
-        work_focus = seeds["work_activities"]
-
-    return f"""## 基本信息
+    result = f"""## 基本信息
 
 - 姓名：{name}
 - 角色：{role}
-- 公司/产品：{product_str}
 - 当前阶段：TBD{context_line}
 
-## 负责板块
+## 产品与项目
+<!-- bootstrap 自动填充，也可手动维护 -->
 
-{focus_str}
+{projects_section}
 
 ## 当前工作重心
 <!-- bootstrap 自动生成，请检查并修正 -->
-{work_focus}"""
+
+{work_focus}
+
+## 工作模式
+
+{work_pattern}"""
+
+    if role_specific:
+        result += role_specific
+
+    return result
 
 
-def _build_profile_en(evidence: EvidenceBundle, role: str, focus: list, products: list, seeds: dict = None) -> str:
+def _build_profile_en(evidence, role, projects_section, work_focus, work_pattern, role_specific, seeds=None):
     seeds = seeds or {}
     name = evidence.user_name or seeds.get("name", "") or "TBD"
-    product_str = ", ".join(products) if products[0] != "TBD" else "TBD"
-    focus_str = "\n".join(f"- {f}" for f in focus)
 
     context_line = ""
     if seeds.get("role_and_context"):
         context_line = f"\n<!-- User self-description: {seeds['role_and_context']} -->"
 
-    work_focus = focus_str
-    if seeds.get("work_activities"):
-        work_focus = seeds["work_activities"]
-
-    return f"""## Basic Information
+    result = f"""## Basic Information
 
 - Name: {name}
 - Role: {role}
-- Company/Product: {product_str}
 - Current Stage: TBD{context_line}
 
-## Areas of Responsibility
+## Products & Projects
+<!-- Auto-populated by bootstrap, can be manually maintained -->
 
-{focus_str}
+{projects_section}
 
 ## Current Work Focus
 <!-- Auto-generated by bootstrap, please review and correct -->
-{work_focus}"""
 
+{work_focus}
+
+## Work Pattern
+
+{work_pattern}"""
+
+    if role_specific:
+        result += role_specific
+
+    return result
+
+
+# ── Style builders (unchanged) ────────────────────────────
 
 def _build_style_zh(evidence: EvidenceBundle, seeds: dict = None) -> str:
     seeds = seeds or {}
@@ -593,29 +933,21 @@ def _build_preferences_en(evidence: EvidenceBundle, seeds: dict = None) -> str:
 {tool_prefs}"""
 
 
-def _build_lessons_zh(evidence: EvidenceBundle) -> str:
-    """Build lesson table rows from learning candidates."""
-    if not evidence.learning_candidates:
+def _build_lessons_rows(general_candidates: list[dict], lang: str = "en") -> str:
+    """Build lesson table rows from pre-classified general candidates.
+
+    Args:
+        general_candidates: Already-classified general-bucket candidates.
+        lang: Language for source label.
+    """
+    if not general_candidates:
         return ""
 
+    source_label = "bootstrap分析" if lang == "zh" else "bootstrap analysis"
     rows = []
-    for i, candidate in enumerate(evidence.learning_candidates[:10], 1):
+    for i, candidate in enumerate(general_candidates, 1):
         summary = candidate.get("summary", "").replace("|", "\\|")[:80]
         ctype = candidate.get("type", "unknown")
-        rows.append(f"| G{i} | {summary} | bootstrap分析 | {ctype} | bootstrap |")
-
-    return "\n".join(rows)
-
-
-def _build_lessons_en(evidence: EvidenceBundle) -> str:
-    """Build lesson table rows from learning candidates."""
-    if not evidence.learning_candidates:
-        return ""
-
-    rows = []
-    for i, candidate in enumerate(evidence.learning_candidates[:10], 1):
-        summary = candidate.get("summary", "").replace("|", "\\|")[:80]
-        ctype = candidate.get("type", "unknown")
-        rows.append(f"| G{i} | {summary} | bootstrap analysis | {ctype} | bootstrap |")
+        rows.append(f"| G{i} | {summary} | {source_label} | {ctype} | bootstrap |")
 
     return "\n".join(rows)

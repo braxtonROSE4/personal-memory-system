@@ -39,6 +39,7 @@ from core.bootstrap.writer import (
     write_style,
     write_preferences,
     write_lessons,
+    write_domain_lessons,
     generate_report,
     save_report,
 )
@@ -285,6 +286,14 @@ def main():
         result = write_lessons(install_dir, profile_data.get("lessons", ""), lang)
         write_results.append(result)
         print(f"  {result['file']}: {result['action']} ({result['reason']})")
+
+        # Write domain lessons (product / growth)
+        domain_lessons = profile_data.get("domain_lessons", {})
+        for domain_key, candidates in domain_lessons.items():
+            if candidates:
+                result = write_domain_lessons(install_dir, domain_key, candidates, lang)
+                write_results.append(result)
+                print(f"  {result['file']}: {result['action']} ({result['reason']})")
 
         print()
 

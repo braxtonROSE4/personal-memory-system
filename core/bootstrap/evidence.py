@@ -31,6 +31,14 @@ class EvidenceBundle:
     # Learning candidates
     learning_candidates: list = field(default_factory=list)  # transcript_analysis output
 
+    # Project context & tool signals
+    project_contexts: dict = field(default_factory=dict)    # {project_name: CLAUDE.md excerpt}
+    tool_usage: dict = field(default_factory=dict)           # {tool_name: count}
+    file_extensions: dict = field(default_factory=dict)      # {ext: count}
+    tech_stack: list = field(default_factory=list)            # ["TypeScript", "Python", ...]
+    work_type_signals: dict = field(default_factory=dict)    # {"coding": 60, "research": 15}
+    session_topics: list = field(default_factory=list)        # [{user_intent, assistant_summary}]
+
     # Usage patterns
     usage_stats: dict = field(default_factory=dict)
     active_projects: list = field(default_factory=list)  # recently active projects
@@ -90,7 +98,66 @@ class EvidenceBundle:
             sections.append(f"Date range: {self.date_range.get('earliest', '?')} to {self.date_range.get('latest', '?')}")
         sections.append("")
 
-        # 2. Project distribution (role signals)
+        # 2. Project descriptions (highest signal for project understanding)
+        if self.project_contexts:
+            sections.append("-" * 40)
+            sections.append("PROJECT DESCRIPTIONS (from CLAUDE.md — HIGHEST signal source)")
+            sections.append("⚠️ Use these descriptions as primary source for understanding each project.")
+            sections.append("-" * 40)
+            for proj_name, excerpt in self.project_contexts.items():
+                truncated = excerpt[:500] if len(excerpt) > 500 else excerpt
+                sections.append(f"  [{proj_name}]:")
+                for line in truncated.split("\n"):
+                    sections.append(f"    {line}")
+                sections.append("")
+
+        # 3. Technology & tools
+        if self.tech_stack or self.file_extensions:
+            sections.append("-" * 40)
+            sections.append("TECHNOLOGY & TOOLS (use as evidence for role inference)")
+            sections.append("-" * 40)
+            if self.tech_stack:
+                sections.append(f"  Tech stack: {', '.join(self.tech_stack)}")
+            if self.file_extensions:
+                sorted_ext = sorted(
+                    self.file_extensions.items(),
+                    key=lambda x: x[1],
+                    reverse=True,
+                )
+                top_ext = [f".{ext}({cnt})" for ext, cnt in sorted_ext[:10]]
+                sections.append(f"  File extensions (top 10): {', '.join(top_ext)}")
+            sections.append("")
+
+        # 4. Work type distribution
+        if self.work_type_signals:
+            sections.append("-" * 40)
+            sections.append("WORK TYPE DISTRIBUTION")
+            sections.append("-" * 40)
+            total = sum(self.work_type_signals.values()) or 1
+            sorted_types = sorted(
+                self.work_type_signals.items(),
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            for wtype, count in sorted_types:
+                pct = count / total * 100
+                sections.append(f"  {wtype}: {count} ({pct:.0f}%)")
+            sections.append("")
+
+        # 5. Session topics
+        if self.session_topics:
+            sections.append("-" * 40)
+            sections.append("SESSION TOPICS (user intent + assistant summary per session)")
+            sections.append("-" * 40)
+            for i, topic in enumerate(self.session_topics[:15], 1):
+                intent = topic.get("user_intent", "")
+                summary = topic.get("assistant_summary", "")
+                sections.append(f"  [{i}] Intent: {intent}")
+                if summary:
+                    sections.append(f"      Summary: {summary}")
+                sections.append("")
+
+        # 6. Project distribution (role signals)
         sections.append("-" * 40)
         sections.append("PROJECT DISTRIBUTION (what the user works on)")
         sections.append("Note: Project names have been normalized to human-readable form.")
@@ -144,7 +211,7 @@ class EvidenceBundle:
         sections.append("-" * 40)
         sections.append("USER MESSAGE SAMPLES (representative)")
         sections.append("-" * 40)
-        for i, sample in enumerate(self.user_message_samples[:30], 1):
+        for i, sample in enumerate(self.user_message_samples[:20], 1):
             # Truncate very long samples
             if len(sample) > 300:
                 sample = sample[:300] + "..."

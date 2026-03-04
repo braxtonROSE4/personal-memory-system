@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""
+Domain classifier for bootstrap learning candidates.
+
+Primary: LLM-based semantic classification via `claude -p`.
+Fallback: keyword matching when `claude` CLI is unavailable.
+
+Also provides deduplication against existing lesson files.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+
+# Domain → target file path (relative to install_dir) + ID prefix
+DOMAIN_TARGETS = {
+    "product": {"path": "Product/PRD/CLAUDE.md", "prefix": "L"},
+    "growth": {"path": "Growth/CLAUDE.md", "prefix": "GR"},
+}
+
+# ── Keyword fallback tables (used when LLM is unavailable) ──
+
+DOMAIN_KEYWORDS = {
+    "product": [
+        "PRD", "产品", "需求", "功能", "交互", "界面", "信息架构",
+        "概要表", "功能总览", "边界场景", "模型故事", "product",
+        "requirement", "feature", "design", "user flow", "edge case",
+        "用户流程", "异常处理", "状态", "组件",
+    ],
+    "growth": [
+        "增长", "获客", "SEO", "营销", "KOL", "转化", "留存", "漏斗",
+        "CAC", "LTV", "渠道", "内容营销", "growth", "acquisition",
+        "marketing", "conversion", "retention", "funnel",
+    ],
+}
+
+STRONG_SIGNALS = {
+    "product": ["PRD", "prd"],
+    "growth": ["SEO", "seo", "KOL", "kol"],
+}
+
+
+# ── Public API ───────────────────────────────────────────
+
+
+def classify_lessons_semantic(candidates: list[dict]) -> dict[str, list]:
+    """Classify learning candidates using LLM semantic understanding.
+
+    Tries `claude -p` for intelligent classification.
+    Falls back to keyword matching if LLM is unavailable.
+
+    Returns:
+        {"general": [...], "product": [...], "growth": [...]}
+    """
+    if not candidates:
+        return {"general": [], "product": [], "growth": []}
+
+    result = _classify_with_llm(candidates)
+    if result is not None:
+        return result
+
+    # Fallback to keyword matching
+    return classify_lessons(candidates)
+
+
+def classify_lessons(candidates: list[dict]) -> dict[str, list]:
+    """Classify learning candidates using keyword matching (fallback).
+
+    Logic:
+    1. Check strong signals first (single keyword enough, e.g. "PRD" → product)
+    2. Count keyword hits per domain (case-insensitive), >= 2 hits → assign
+    3. Otherwise → general
+
+    Returns:
+        {"general": [...], "product": [...], "growth": [...]}
+    """
+    result = {"general": [], "product": [], "growth": []}
+
+    for candidate in candidates:
+        parts = [candidate.get("summary", "")]
+        evidence = candidate.get("evidence", [])
+        if isinstance(evidence, list):
+            parts.extend(str(v) for v in evidence)
+        elif isinstance(evidence, str):
+            parts.append(evidence)
+        text = " ".join(parts)
+
+        # Check strong signals first (single hit is enough)
+        strong_match = None
+        for domain, signals in STRONG_SIGNALS.items():
+            for signal in signals:
+                if signal in text:
+                    strong_match = domain
+                    break
+            if strong_match:
+                break
+
+        if strong_match:
+            result[strong_match].append(candidate)
+            continue
+
+        # Standard keyword scoring (need >= 2 hits)
+        scores = {}
+        for domain, keywords in DOMAIN_KEYWORDS.items():
+            score = sum(1 for kw in keywords if kw.lower() in text.lower())
+            if score >= 2:
+                scores[domain] = score
+
+        if scores:
+            best_domain = max(scores, key=scores.get)
+            result[best_domain].append(candidate)
+        else:
+            result["general"].append(candidate)
+
+    return result
+
+
+# ── LLM classification ───────────────────────────────────
+
+
+_CLASSIFY_PROMPT = """You are a lesson distillation expert. Your job is to take raw learning signals extracted from conversation history and turn them into actionable, reusable lessons — the kind that can genuinely improve future work.
+
+## What makes a GOOD lesson
+
+A good lesson is:
+- **Actionable**: Tells you WHAT to do differently, not just that something happened
+- **Distilled**: Captures the insight, not the raw conversation
+- **Reusable**: Applicable beyond the specific context it came from
+- **Concise**: One clear statement, not a transcript excerpt
+
+Examples of GOOD lessons:
+- "PRD 写不顺时，问题通常不在'写'而在上游的'想'。解法：先跑预思考再动笔"
+- "框架型产品的核心设计决策是选对分类维度，用'换维度后信息是否重组'来测试"
+- "做竞品分析前必须先调研竞品的实际集成能力，不能凭直觉假设竞品做不到"
+
+Examples of WORTHLESS signals to DISCARD:
+- "User requested retry 9 times" — no actionable insight
+- "User corrected: 这块不对" — just a complaint, no lesson extracted
+- "This session is being continued from a previous conversation" — system noise
+- "Framework: **创建规则：**" — just a heading, the actual content is missing
+
+## Your task
+
+For each raw candidate below, decide:
+1. **DISCARD** if it has no actionable value (retries, vague complaints, system noise, headings without content)
+2. **DISTILL** if there's a real insight buried in it — rewrite it as a concise, actionable lesson
+3. **CLASSIFY** into product / growth / general
+
+Domains:
+- **product**: PRD writing methodology, product design, feature design, information architecture, interaction design, module structure, error handling design
+- **growth**: User acquisition, SEO, marketing, conversion, retention, growth strategy, KOL, content marketing
+- **general**: Cross-domain practices — writing methodology, tool usage, collaboration, thinking frameworks
+
+## Raw candidates
+
+{candidates_text}
+
+## Output
+
+Output a JSON array of distilled lessons. Only include candidates worth keeping.
+Each item: {{"index": 0, "domain": "product", "summary": "Distilled lesson text", "impact": "Why this matters"}}
+
+- "summary" must be a DISTILLED, ACTIONABLE lesson (NOT the raw text)
+- "impact" is a brief note on why this lesson matters
+- Skip worthless candidates entirely (do not include them)
+
+Output ONLY the JSON array, nothing else."""
+
+
+def _classify_with_llm(candidates: list[dict]) -> Optional[dict[str, list]]:
+    """Try to distill, filter, and classify candidates using claude -p.
+
+    The LLM does three things:
+    1. Filters out low-value signals (retries, vague complaints, noise)
+    2. Distills raw signals into actionable lessons
+    3. Classifies into product/growth/general
+
+    Returns classified dict or None if LLM is unavailable.
+    """
+    # Build candidate descriptions for the prompt
+    lines = []
+    for i, c in enumerate(candidates):
+        summary = c.get("summary", "")[:300]
+        ctype = c.get("type", "unknown")
+        evidence_str = ""
+        ev = c.get("evidence", "")
+        if isinstance(ev, str) and ev and ev != summary:
+            evidence_str = f" | context: {ev[:200]}"
+        elif isinstance(ev, list) and ev:
+            evidence_str = f" | context: {str(ev[0])[:200]}"
+        lines.append(f"[{i}] ({ctype}) {summary}{evidence_str}")
+
+    candidates_text = "\n".join(lines)
+    prompt = _CLASSIFY_PROMPT.format(candidates_text=candidates_text)
+
+    try:
+        # Unset CLAUDECODE to allow nested invocation
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        proc = subprocess.run(
+            ["claude", "-p", prompt, "--output-format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+        if proc.returncode != 0:
+            print("    classifier: claude -p failed, using keyword fallback", file=sys.stderr)
+            return None
+
+        output = proc.stdout.strip()
+        if not output:
+            return None
+
+        # Parse response — may be wrapped in {"result": "..."} by claude CLI
+        parsed = _parse_llm_response(output)
+        if parsed is None:
+            print("    classifier: failed to parse LLM response, using keyword fallback", file=sys.stderr)
+            return None
+
+        # Convert distilled lessons array to domain→candidates lists
+        result = {"general": [], "product": [], "growth": []}
+        valid_domains = {"general", "product", "growth"}
+
+        # parsed should be a list of {"index": N, "domain": "...", "summary": "...", "impact": "..."}
+        if not isinstance(parsed, list):
+            print("    classifier: unexpected response format, using keyword fallback", file=sys.stderr)
+            return None
+
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            domain = item.get("domain", "general")
+            if domain not in valid_domains:
+                domain = "general"
+
+            # Build a distilled candidate with the LLM's improved summary
+            distilled = {
+                "summary": item.get("summary", ""),
+                "type": item.get("impact", "bootstrap analysis"),
+                "confidence": "high",
+                "source": "bootstrap分析",
+            }
+            if distilled["summary"]:
+                result[domain].append(distilled)
+
+        total = sum(len(v) for v in result.values())
+        print(f"    classifier: LLM distilled {total} lessons from {len(candidates)} candidates "
+              f"(product={len(result['product'])}, growth={len(result['growth'])}, "
+              f"general={len(result['general'])})", file=sys.stderr)
+
+        return result
+
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
+        print("    classifier: claude -p timed out (90s), using keyword fallback", file=sys.stderr)
+        return None
+    except Exception as e:
+        print(f"    classifier: error: {e}, using keyword fallback", file=sys.stderr)
+        return None
+
+
+def _parse_llm_response(output: str) -> Optional[list | dict]:
+    """Parse LLM response, handling various wrapping formats.
+
+    Returns a list (distilled lessons) or dict (legacy index→domain mapping).
+    """
+    # Direct parse
+    try:
+        parsed = json.loads(output)
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            # May be wrapped in {"result": "..."} by claude --output-format json
+            if "result" in parsed and isinstance(parsed["result"], str):
+                try:
+                    inner = json.loads(parsed["result"])
+                    if isinstance(inner, (list, dict)):
+                        return inner
+                except json.JSONDecodeError:
+                    return _extract_json(parsed["result"])
+            if all(isinstance(v, str) for v in parsed.values()):
+                return parsed
+    except json.JSONDecodeError:
+        pass
+
+    # Try to extract from text
+    return _extract_json(output)
+
+
+def _extract_json(text: str) -> Optional[list | dict]:
+    """Extract a JSON object or array from text that may have extra content."""
+    # Try markdown code fence
+    fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
+    if fence_match:
+        try:
+            result = json.loads(fence_match.group(1))
+            if isinstance(result, (list, dict)):
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    # Try outermost [ ] (array) or { } (object)
+    for open_ch, close_ch in [('[', ']'), ('{', '}')]:
+        start = text.find(open_ch)
+        if start >= 0:
+            depth = 0
+            for i in range(start, len(text)):
+                if text[i] == open_ch:
+                    depth += 1
+                elif text[i] == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            result = json.loads(text[start:i+1])
+                            if isinstance(result, (list, dict)):
+                                return result
+                        except json.JSONDecodeError:
+                            pass
+                        break
+
+    return None
+
+
+# ── Deduplication ────────────────────────────────────────
+
+
+def deduplicate_against_file(
+    lessons: list[dict], file_path: str | Path, prefix: str
+) -> tuple[list[dict], int]:
+    """Deduplicate lessons against existing entries in a target file.
+
+    Reads the target file, extracts existing lesson text for rows matching
+    the given prefix pattern, and filters out candidates whose summary
+    has > 60% overlap with any existing lesson.
+
+    Also determines the next available ID number.
+
+    Args:
+        lessons: List of candidate lesson dicts.
+        file_path: Path to the target file (e.g., CLAUDE.md or lessons.md).
+        prefix: ID prefix to look for (e.g., "L", "GR", "G").
+
+    Returns:
+        (filtered_lessons, next_id) where next_id is max_existing + 1.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return lessons, 1
+
+    try:
+        content = path.read_text(encoding="utf-8")
+    except IOError:
+        return lessons, 1
+
+    # Extract existing lesson texts and IDs
+    existing_texts: list[str] = []
+    max_id = 0
+    pattern = re.compile(
+        rf'^\|\s*{re.escape(prefix)}(\d+)\s*\|([^|]+)', re.MULTILINE
+    )
+    for m in pattern.finditer(content):
+        num = int(m.group(1))
+        text = m.group(2).strip()
+        # Skip placeholder rows — don't count them for max_id either
+        if "_待补充_" in text or text in ("—", "TBD", "_TBD_"):
+            continue
+        max_id = max(max_id, num)
+        existing_texts.append(text)
+
+    next_id = max_id + 1 if max_id > 0 else 1
+
+    if not existing_texts:
+        return lessons, next_id
+
+    # Filter by overlap (word-level for Latin text, char-level for CJK)
+    filtered = []
+    for lesson in lessons:
+        summary = lesson.get("summary", "")
+        if not summary:
+            continue
+
+        is_dup = False
+        for existing_text in existing_texts:
+            if _text_overlap(summary, existing_text) > 0.6:
+                is_dup = True
+                break
+
+        if not is_dup:
+            filtered.append(lesson)
+
+    return filtered, next_id
+
+
+def _has_cjk(text: str) -> bool:
+    """Check if text contains CJK characters."""
+    for ch in text:
+        if '\u4e00' <= ch <= '\u9fff':
+            return True
+    return False
+
+
+def _text_overlap(text_a: str, text_b: str) -> float:
+    """Calculate overlap ratio between two texts.
+
+    Uses character bigrams for CJK text, word tokens for Latin text.
+    """
+    if _has_cjk(text_a) or _has_cjk(text_b):
+        tokens_a = set(_bigrams(text_a))
+        tokens_b = set(_bigrams(text_b))
+    else:
+        tokens_a = set(text_a.lower().split())
+        tokens_b = set(text_b.lower().split())
+
+    if not tokens_a:
+        return 0.0
+
+    intersection = tokens_a & tokens_b
+    return len(intersection) / max(len(tokens_a), 1)
+
+
+def _bigrams(text: str) -> list[str]:
+    """Generate character bigrams from text, ignoring whitespace and punctuation."""
+    cleaned = re.sub(r'[\s\|\\/_\-—，。、；：！？]', '', text)
+    return [cleaned[i:i+2] for i in range(len(cleaned) - 1)]

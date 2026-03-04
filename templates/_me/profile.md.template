@@ -7,16 +7,21 @@
 
 - 姓名：{{USER_NAME}}
 - 角色：{{USER_ROLE}}
-- 公司/产品：{{COMPANY_PRODUCT}}
 - 当前阶段：{{CURRENT_STAGE}}
 
-## 负责板块
+## 产品与项目
+<!-- bootstrap 会自动填充，也可手动维护 -->
 
-{{RESPONSIBILITIES}}
+{{PROJECTS}}
 
 ## 当前工作重心
 <!-- 每周/月更新 -->
+
 {{WORK_FOCUS}}
+
+## 工作模式
+
+{{WORK_PATTERN}}
 {{/LANGUAGE_ZH}}
 {{#LANGUAGE_EN}}
 # User Profile
@@ -27,14 +32,19 @@
 
 - Name: {{USER_NAME}}
 - Role: {{USER_ROLE}}
-- Company/Product: {{COMPANY_PRODUCT}}
 - Current Stage: {{CURRENT_STAGE}}
 
-## Areas of Responsibility
+## Products & Projects
+<!-- Auto-populated by bootstrap, can be manually maintained -->
 
-{{RESPONSIBILITIES}}
+{{PROJECTS}}
 
 ## Current Work Focus
 <!-- Update weekly/monthly -->
+
 {{WORK_FOCUS}}
+
+## Work Pattern
+
+{{WORK_PATTERN}}
 {{/LANGUAGE_EN}}

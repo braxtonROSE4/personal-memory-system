@@ -17,6 +17,7 @@ Tests:
 import json
 import os
 import sys
+from unittest.mock import patch
 import pytest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,6 +31,8 @@ from core.bootstrap.extractor import (
     LearningExtractor,
     PlanExtractor,
     StatsExtractor,
+    ProjectContextExtractor,
+    ToolUsageExtractor,
     _detect_language,
     _extract_keywords_zh,
     _extract_keywords_en,
@@ -45,10 +48,12 @@ from core.bootstrap.writer import (
     write_style,
     write_preferences,
     write_lessons,
+    write_domain_lessons,
     generate_report,
     save_report,
 )
 from core.bootstrap.prompt import heuristic_synthesis, build_system_prompt, build_user_prompt
+from core.bootstrap.classifier import classify_lessons, classify_lessons_semantic, deduplicate_against_file
 
 
 # ── EvidenceBundle Tests ──────────────────────────────────
@@ -103,6 +108,10 @@ class TestEvidenceBundle:
             user_message_samples=["How do I..."],
             plan_summaries=["Build feature X"],
             learning_candidates=[{"type": "correction", "summary": "test", "confidence": "high", "evidence": "..."}],
+            project_contexts={"myproject": "# My Project\nA web app for testing"},
+            tech_stack=["TypeScript", "Python"],
+            work_type_signals={"coding": 50, "research": 20},
+            session_topics=[{"user_intent": "Build a feature", "assistant_summary": "Sure, let me help"}],
         )
         ctx = bundle.to_prompt_context()
         assert "USER CONVERSATION HISTORY ANALYSIS" in ctx
@@ -111,6 +120,10 @@ class TestEvidenceBundle:
         assert "USER MESSAGE SAMPLES" in ctx
         assert "PLAN FILE TITLES" in ctx
         assert "LEARNING SIGNAL CANDIDATES" in ctx
+        assert "PROJECT DESCRIPTIONS" in ctx
+        assert "TECHNOLOGY & TOOLS" in ctx
+        assert "WORK TYPE DISTRIBUTION" in ctx
+        assert "SESSION TOPICS" in ctx
         assert "Alice" in ctx
 
     def test_from_dict_ignores_unknown_fields(self):
@@ -400,6 +413,192 @@ class TestStatsExtractor:
         extractor = StatsExtractor(claude_dir)
         result = extractor.extract()
         assert result.get("total_sessions") == 42
+
+
+# ── ProjectContextExtractor Tests ────────────────────────
+
+class TestProjectContextExtractor:
+    """Test ProjectContextExtractor."""
+
+    def test_reads_claude_md(self, tmp_path):
+        """Should read CLAUDE.md from project directory."""
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+
+        # Create a project directory with CLAUDE.md
+        project_dir = tmp_path / "my-project"
+        project_dir.mkdir()
+        (project_dir / "CLAUDE.md").write_text("# My Project\n\nA web application for managing tasks.\n")
+
+        mapping = {"-Users-test-Desktop-my-project": str(project_dir)}
+        extractor = ProjectContextExtractor(claude_dir)
+        result = extractor.extract(mapping)
+
+        assert len(result) >= 1
+        # Should contain the CLAUDE.md content
+        found = False
+        for name, excerpt in result.items():
+            if "web application" in excerpt or "My Project" in excerpt:
+                found = True
+        assert found
+
+    def test_fallback_to_readme(self, tmp_path):
+        """Should fallback to README.md when CLAUDE.md is missing."""
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+
+        project_dir = tmp_path / "my-project"
+        project_dir.mkdir()
+        (project_dir / "README.md").write_text("# My Project\n\nA CLI tool for data processing.\n")
+
+        mapping = {"-Users-test-Desktop-my-project": str(project_dir)}
+        extractor = ProjectContextExtractor(claude_dir)
+        result = extractor.extract(mapping)
+
+        assert len(result) >= 1
+        found = False
+        for name, excerpt in result.items():
+            if "CLI tool" in excerpt or "data processing" in excerpt:
+                found = True
+        assert found
+
+    def test_missing_project_dir(self, tmp_path):
+        """Should handle missing project directories gracefully."""
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+
+        mapping = {"-Users-test-Desktop-nonexistent": "/nonexistent/path"}
+        extractor = ProjectContextExtractor(claude_dir)
+        result = extractor.extract(mapping)
+
+        assert result == {}
+
+    def test_empty_mapping(self, tmp_path):
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+
+        extractor = ProjectContextExtractor(claude_dir)
+        result = extractor.extract({})
+        assert result == {}
+
+    def test_truncates_long_content(self, tmp_path):
+        """Should truncate content to 2000 chars."""
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+
+        project_dir = tmp_path / "big-project"
+        project_dir.mkdir()
+        (project_dir / "CLAUDE.md").write_text("A" * 3000)
+
+        mapping = {"-Users-test-Desktop-big-project": str(project_dir)}
+        extractor = ProjectContextExtractor(claude_dir)
+        result = extractor.extract(mapping)
+
+        for name, excerpt in result.items():
+            assert len(excerpt) <= 2010  # 2000 + "..."
+
+
+# ── ToolUsageExtractor Tests ─────────────────────────────
+
+class TestToolUsageExtractor:
+    """Test ToolUsageExtractor."""
+
+    def test_extracts_tool_usage(self):
+        """Should count tool_use blocks from assistant messages."""
+        sessions = [[
+            {"role": "user", "content": "Help me edit this file"},
+            {"role": "assistant", "content": "Sure", "raw_content_blocks": [
+                {"type": "text", "text": "Let me edit that."},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/tmp/test.py"}},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/tmp/test.py"}},
+            ]},
+            {"role": "user", "content": "Now run tests"},
+            {"role": "assistant", "content": "Running", "raw_content_blocks": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/tmp/test.ts"}},
+            ]},
+        ]]
+
+        extractor = ToolUsageExtractor()
+        result = extractor.extract(sessions)
+
+        assert result["tool_usage"]["Edit"] == 2
+        assert result["tool_usage"]["Read"] == 1
+        assert result["tool_usage"]["Bash"] == 1
+
+    def test_extracts_file_extensions(self):
+        """Should extract file extensions from tool inputs."""
+        sessions = [[
+            {"role": "assistant", "content": "", "raw_content_blocks": [
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/tmp/app.tsx"}},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/src/main.py"}},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/src/utils.py"}},
+            ]},
+        ]]
+
+        extractor = ToolUsageExtractor()
+        result = extractor.extract(sessions)
+
+        assert result["file_extensions"]["tsx"] == 1
+        assert result["file_extensions"]["py"] == 2
+
+    def test_infers_tech_stack(self):
+        """Should map file extensions to technology names."""
+        sessions = [[
+            {"role": "assistant", "content": "", "raw_content_blocks": [
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/src/app.tsx"}},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/src/server.py"}},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/src/util.ts"}},
+            ]},
+        ]]
+
+        extractor = ToolUsageExtractor()
+        result = extractor.extract(sessions)
+
+        assert "TypeScript/React" in result["tech_stack"]
+        assert "Python" in result["tech_stack"]
+        assert "TypeScript" in result["tech_stack"]
+
+    def test_work_type_signals(self):
+        """Should classify tools into work types."""
+        sessions = [[
+            {"role": "assistant", "content": "", "raw_content_blocks": [
+                {"type": "tool_use", "name": "Edit", "input": {}},
+                {"type": "tool_use", "name": "Write", "input": {}},
+                {"type": "tool_use", "name": "WebSearch", "input": {}},
+                {"type": "tool_use", "name": "TaskCreate", "input": {}},
+            ]},
+        ]]
+
+        extractor = ToolUsageExtractor()
+        result = extractor.extract(sessions)
+
+        assert result["work_type_signals"]["coding"] == 2
+        assert result["work_type_signals"]["research"] == 1
+        assert result["work_type_signals"]["planning"] == 1
+
+    def test_empty_sessions(self):
+        """Should handle empty session list."""
+        extractor = ToolUsageExtractor()
+        result = extractor.extract([])
+
+        assert result["tool_usage"] == {}
+        assert result["file_extensions"] == {}
+        assert result["tech_stack"] == []
+        assert result["work_type_signals"] == {}
+
+    def test_ignores_non_assistant_messages(self):
+        """Should only process assistant messages."""
+        sessions = [[
+            {"role": "user", "content": "test", "raw_content_blocks": [
+                {"type": "tool_use", "name": "Edit", "input": {}},
+            ]},
+        ]]
+
+        extractor = ToolUsageExtractor()
+        result = extractor.extract(sessions)
+
+        assert result["tool_usage"] == {}
 
 
 # ── Active Projects Tests ─────────────────────────────────
@@ -737,7 +936,7 @@ class TestHeuristicSynthesis:
         bundle = EvidenceBundle(
             user_name="Alice",
             detected_language="en",
-            project_distribution={"web/app": 50},
+            project_distribution={"web-app": 50},
             topic_keywords={"react": 20, "component": 15, "api": 10},
             avg_message_length=100,
             active_projects=["web-app"],
@@ -749,22 +948,26 @@ class TestHeuristicSynthesis:
         assert "lessons" in result
         assert "Alice" in result["profile"]
 
-    def test_chinese_synthesis(self):
+    @patch("core.bootstrap.classifier._classify_with_llm", return_value=None)
+    def test_chinese_synthesis(self, mock_llm):
         bundle = EvidenceBundle(
             user_name="小明",
             detected_language="zh",
-            project_distribution={"webapp/browser": 80},
+            project_distribution={"webapp": 80},
             topic_keywords={"产品": 30, "PRD": 25},
             avg_message_length=150,
             active_projects=["webapp"],
             learning_candidates=[
-                {"type": "correction", "summary": "测试经验", "confidence": "high"},
+                {"type": "correction", "summary": "PRD写不好时先检查上游需求是否清晰", "confidence": "high"},
             ],
         )
         result = heuristic_synthesis(bundle)
         assert "小明" in result["profile"]
         assert "产品经理" in result["profile"]
-        assert "G1" in result["lessons"]
+        # With keyword fallback, PRD keyword routes to product domain
+        assert "domain_lessons" in result
+        has_lessons = bool(result["lessons"].strip()) or bool(result["domain_lessons"].get("product"))
+        assert has_lessons, "Expected lessons in general or product bucket"
 
     def test_role_inference_developer(self):
         bundle = EvidenceBundle(
@@ -791,6 +994,361 @@ class TestHeuristicSynthesis:
         result2 = heuristic_synthesis(bundle2)
         assert "Detailed" in result2["writing_style"] or "thorough" in result2["writing_style"].lower()
 
+    def test_profile_with_project_contexts(self):
+        """Profile should contain project descriptions when project_contexts is available."""
+        bundle = EvidenceBundle(
+            user_name="Test",
+            detected_language="en",
+            active_projects=["my-app", "my-lib"],
+            project_distribution={"my-app": 50, "my-lib": 30},
+            project_contexts={
+                "my-app": "# My App\n\nA web application for task management.",
+                "my-lib": "# My Library\n\nA shared utility library.",
+            },
+            topic_keywords={"code": 10},
+        )
+        result = heuristic_synthesis(bundle)
+        profile = result["profile"]
+        assert "my-app" in profile
+        assert "my-lib" in profile
+        # Should have descriptions, not just bare names
+        assert "task management" in profile.lower() or "web application" in profile.lower()
+
+    def test_profile_developer_has_tech_stack(self):
+        """Developer role should have tech stack section."""
+        bundle = EvidenceBundle(
+            detected_language="en",
+            topic_keywords={"code": 50, "bug": 30, "api": 25},
+            tech_stack=["TypeScript", "Python", "React"],
+            work_type_signals={"coding": 100, "research": 10},
+        )
+        result = heuristic_synthesis(bundle)
+        profile = result["profile"]
+        assert "Tech Stack" in profile
+        assert "TypeScript" in profile
+
+    def test_profile_non_developer_no_tech_stack(self):
+        """Non-developer role should NOT have tech stack section."""
+        bundle = EvidenceBundle(
+            detected_language="en",
+            topic_keywords={"产品": 30, "PRD": 25, "需求": 20},
+            tech_stack=["TypeScript"],
+            work_type_signals={"planning": 50, "research": 30},
+        )
+        result = heuristic_synthesis(bundle)
+        profile = result["profile"]
+        assert "Tech Stack" not in profile
+
+    def test_work_pattern_in_profile(self):
+        """Profile should contain work pattern percentages."""
+        bundle = EvidenceBundle(
+            detected_language="en",
+            topic_keywords={"code": 10},
+            work_type_signals={"coding": 60, "research": 25, "planning": 15},
+        )
+        result = heuristic_synthesis(bundle)
+        profile = result["profile"]
+        assert "Work Pattern" in profile
+        assert "%" in profile
+
+    def test_profile_new_structure_sections(self):
+        """Profile should contain the new section structure."""
+        bundle = EvidenceBundle(
+            user_name="Test",
+            detected_language="en",
+            active_projects=["proj-a"],
+            project_distribution={"proj-a": 50},
+            topic_keywords={"code": 10},
+            work_type_signals={"coding": 50},
+        )
+        result = heuristic_synthesis(bundle)
+        profile = result["profile"]
+        assert "## Basic Information" in profile
+        assert "## Products & Projects" in profile
+        assert "## Current Work Focus" in profile
+        assert "## Work Pattern" in profile
+
+
+# ── Classifier Tests ─────────────────────────────────────
+
+class TestClassifier:
+    """Test classify_lessons() domain routing."""
+
+    def test_classify_product_lesson(self):
+        candidates = [
+            {"summary": "PRD writing should define product features before listing requirements", "type": "correction", "confidence": "high"},
+        ]
+        result = classify_lessons(candidates)
+        assert len(result["product"]) == 1
+        assert len(result["general"]) == 0
+        assert len(result["growth"]) == 0
+
+    def test_classify_growth_lesson(self):
+        candidates = [
+            {"summary": "SEO growth strategy needs to focus on marketing conversion funnel", "type": "lesson", "confidence": "high"},
+        ]
+        result = classify_lessons(candidates)
+        assert len(result["growth"]) == 1
+        assert len(result["general"]) == 0
+
+    def test_classify_general_lesson(self):
+        candidates = [
+            {"summary": "Keep documentation concise and well-organized", "type": "lesson", "confidence": "medium"},
+        ]
+        result = classify_lessons(candidates)
+        assert len(result["general"]) == 1
+        assert len(result["product"]) == 0
+        assert len(result["growth"]) == 0
+
+    def test_classify_mixed_signals_picks_stronger(self):
+        """When both domains match, pick the one with more keyword hits."""
+        candidates = [
+            {
+                "summary": "The PRD requirement document should cover product feature design and user flow to improve conversion",
+                "type": "lesson",
+                "confidence": "high",
+            },
+        ]
+        result = classify_lessons(candidates)
+        # product has more keyword hits (PRD, requirement, product, feature, design, user flow) vs growth (conversion = 1)
+        assert len(result["product"]) == 1
+        assert len(result["growth"]) == 0
+
+    def test_classify_empty_candidates(self):
+        result = classify_lessons([])
+        assert result == {"general": [], "product": [], "growth": []}
+
+    def test_semantic_fallback_to_keyword(self):
+        """classify_lessons_semantic falls back to keyword matching when LLM is unavailable."""
+        candidates = [
+            {"summary": "PRD writing should define product features first", "type": "correction"},
+        ]
+        # Even if LLM is unavailable, should still produce valid classification
+        result = classify_lessons_semantic(candidates)
+        assert "general" in result
+        assert "product" in result
+        assert "growth" in result
+        total = len(result["product"]) + len(result["growth"]) + len(result["general"])
+        assert total == 1
+
+    def test_semantic_empty_candidates(self):
+        result = classify_lessons_semantic([])
+        assert result == {"general": [], "product": [], "growth": []}
+
+    def test_classify_uses_evidence_field(self):
+        """Evidence text should also be considered for classification."""
+        candidates = [
+            {
+                "summary": "This approach proved very effective",
+                "type": "lesson",
+                "evidence": ["Discovered while discussing SEO growth strategy and marketing acquisition channels"],
+            },
+        ]
+        result = classify_lessons(candidates)
+        assert len(result["growth"]) == 1
+
+    def test_classify_multiple_candidates(self):
+        """Multiple candidates should be independently classified."""
+        candidates = [
+            {"summary": "PRD requirement definitions should be clear and specific", "type": "correction"},
+            {"summary": "SEO keyword research and marketing strategy matter", "type": "lesson"},
+            {"summary": "Keep code clean and readable", "type": "lesson"},
+        ]
+        result = classify_lessons(candidates)
+        # "PRD" + "requirement" → product (>= 2 hits)
+        assert len(result["product"]) >= 1
+        # "SEO" + "marketing" → growth (>= 2 hits)
+        assert len(result["growth"]) >= 1
+        total = len(result["product"]) + len(result["growth"]) + len(result["general"])
+        assert total == 3
+
+    def test_deduplicate_exact_match(self, tmp_path):
+        """Lesson with same summary as existing should be filtered."""
+        f = tmp_path / "test.md"
+        f.write_text(
+            "# Test\n\n| ID | Lesson | Source | Impact |\n|------|------|------|------|\n"
+            "| L1 | PRD should define supported features first | practice | important |\n"
+        )
+        lessons = [{"summary": "PRD should define supported features first"}]
+        filtered, next_id = deduplicate_against_file(lessons, f, "L")
+        assert len(filtered) == 0
+        assert next_id == 2
+
+    def test_deduplicate_partial_overlap(self, tmp_path):
+        """Lesson with >60% word overlap should be filtered."""
+        f = tmp_path / "test.md"
+        f.write_text(
+            "| ID | Lesson |\n|------|------|\n"
+            "| G1 | Keep documentation concise clear and consistently styled |\n"
+        )
+        # High overlap with existing
+        lessons = [{"summary": "Keep documentation concise clear and consistently"}]
+        filtered, next_id = deduplicate_against_file(lessons, f, "G")
+        assert len(filtered) == 0
+
+    def test_deduplicate_no_match(self, tmp_path):
+        """Lesson without overlap should pass through."""
+        f = tmp_path / "test.md"
+        f.write_text(
+            "| ID | Lesson |\n|------|------|\n"
+            "| L1 | PRD should define supported features first |\n"
+        )
+        lessons = [{"summary": "SEO strategy should focus on long-tail keywords"}]
+        filtered, next_id = deduplicate_against_file(lessons, f, "L")
+        assert len(filtered) == 1
+        assert next_id == 2
+
+    def test_deduplicate_empty_file(self, tmp_path):
+        """Empty file should pass all lessons through."""
+        f = tmp_path / "test.md"
+        f.write_text("# Empty\n")
+        lessons = [{"summary": "test lesson"}]
+        filtered, next_id = deduplicate_against_file(lessons, f, "L")
+        assert len(filtered) == 1
+        assert next_id == 1
+
+    def test_deduplicate_skips_placeholder_rows(self, tmp_path):
+        """Placeholder rows (TBD) should not count as existing entries for dedup or max_id."""
+        f = tmp_path / "test.md"
+        f.write_text(
+            "| ID | Lesson |\n|------|------|\n"
+            "| GR1 | TBD |\n"
+            "| GR2 | TBD |\n"
+        )
+        lessons = [{"summary": "test growth lesson"}]
+        filtered, next_id = deduplicate_against_file(lessons, f, "GR")
+        assert len(filtered) == 1
+        assert next_id == 1  # Placeholders don't count for max_id
+
+
+# ── Domain Lessons Writing Tests ─────────────────────────
+
+class TestWriteDomainLessons:
+    """Test write_domain_lessons() for domain CLAUDE.md files."""
+
+    def _make_product_claude_md(self, path):
+        """Create a Product/PRD/CLAUDE.md with lesson table."""
+        product_dir = path / "Product" / "PRD"
+        product_dir.mkdir(parents=True)
+        (product_dir / "CLAUDE.md").write_text(
+            "# PRD Writing Guide\n\n"
+            "## Lessons Learned\n\n"
+            "### Writing Methodology\n\n"
+            "| ID | Lesson | Source | Impact |\n"
+            "|------|------|------|------|\n"
+            "| L1 | Define supported features before listing constraints | practice | avoid confusion |\n"
+        )
+
+    def _make_growth_claude_md(self, path):
+        """Create a Growth/CLAUDE.md with placeholder lesson table."""
+        growth_dir = path / "Growth"
+        growth_dir.mkdir(parents=True)
+        (growth_dir / "CLAUDE.md").write_text(
+            "# Growth Strategy\n\n"
+            "## Lessons Learned\n\n"
+            "### Growth Strategy\n\n"
+            "| ID | Lesson | Source | Impact |\n"
+            "|------|------|------|------|\n"
+            "| GR1 | TBD | — | — |\n"
+            "\n"
+            "### Channel Operations\n\n"
+            "| ID | Lesson | Source | Impact |\n"
+            "|------|------|------|------|\n"
+            "| GR2 | TBD | — | — |\n"
+        )
+
+    def test_append_to_product_claude_md(self, tmp_path):
+        self._make_product_claude_md(tmp_path)
+        lessons = [
+            {"summary": "Classify error handling by feedback method", "type": "correction"},
+        ]
+        result = write_domain_lessons(tmp_path, "product", lessons)
+        assert result["action"] == "written"
+        assert "1 lessons" in result["reason"]
+
+        content = (tmp_path / "Product" / "PRD" / "CLAUDE.md").read_text()
+        assert "| L2 |" in content
+        assert "Classify error handling by feedback method" in content
+
+    def test_append_to_growth_claude_md(self, tmp_path):
+        self._make_growth_claude_md(tmp_path)
+        lessons = [
+            {"summary": "Long-tail SEO keyword strategy is effective", "type": "lesson"},
+            {"summary": "KOL partnerships need clear ROI metrics", "type": "lesson"},
+            {"summary": "Content marketing requires consistent output", "type": "lesson"},
+        ]
+        result = write_domain_lessons(tmp_path, "growth", lessons)
+        assert result["action"] == "written"
+
+        content = (tmp_path / "Growth" / "CLAUDE.md").read_text()
+        # First two should replace GR1 and GR2 placeholders
+        assert "TBD | — | —" not in content
+        # Third one should be appended as GR3
+        assert "| GR3 |" in content
+
+    def test_replaces_placeholder_row(self, tmp_path):
+        self._make_growth_claude_md(tmp_path)
+        lessons = [
+            {"summary": "Lesson that replaces a placeholder", "type": "lesson"},
+        ]
+        result = write_domain_lessons(tmp_path, "growth", lessons)
+        assert result["action"] == "written"
+
+        content = (tmp_path / "Growth" / "CLAUDE.md").read_text()
+        # GR1 placeholder should be replaced
+        assert "Lesson that replaces a placeholder" in content
+        # GR2 placeholder should still exist (only 1 lesson to write)
+        assert content.count("| TBD |") == 1
+
+    def test_skips_missing_domain_dir(self, tmp_path):
+        # No Product/PRD/CLAUDE.md exists
+        lessons = [{"summary": "test", "type": "lesson"}]
+        result = write_domain_lessons(tmp_path, "product", lessons)
+        assert result["action"] == "skipped"
+        assert "does not exist" in result["reason"]
+
+    def test_skips_no_table_found(self, tmp_path):
+        """CLAUDE.md without lesson table should be skipped."""
+        product_dir = tmp_path / "Product" / "PRD"
+        product_dir.mkdir(parents=True)
+        (product_dir / "CLAUDE.md").write_text("# PRD Rules\n\nNo lesson table here.\n")
+
+        lessons = [{"summary": "test", "type": "lesson"}]
+        result = write_domain_lessons(tmp_path, "product", lessons)
+        assert result["action"] == "skipped"
+        assert "not found" in result["reason"]
+
+    def test_correct_id_numbering(self, tmp_path):
+        """IDs should start from max existing + 1."""
+        product_dir = tmp_path / "Product" / "PRD"
+        product_dir.mkdir(parents=True)
+        (product_dir / "CLAUDE.md").write_text(
+            "# PRD\n\n## Lessons Learned\n\n"
+            "| ID | Lesson | Source | Impact |\n"
+            "|------|------|------|------|\n"
+            "| L1 | Lesson one | source1 | impact1 |\n"
+            "| L2 | Lesson two | source2 | impact2 |\n"
+            "| L5 | Lesson five | source5 | impact5 |\n"
+        )
+        lessons = [{"summary": "New lesson", "type": "lesson"}]
+        result = write_domain_lessons(tmp_path, "product", lessons)
+        assert result["action"] == "written"
+
+        content = (tmp_path / "Product" / "PRD" / "CLAUDE.md").read_text()
+        # Should be L6, not L3 or L1
+        assert "| L6 |" in content
+
+    def test_skips_empty_lessons(self, tmp_path):
+        self._make_product_claude_md(tmp_path)
+        result = write_domain_lessons(tmp_path, "product", [])
+        assert result["action"] == "skipped"
+        assert "no lessons" in result["reason"]
+
+    def test_unknown_domain(self, tmp_path):
+        result = write_domain_lessons(tmp_path, "unknown_domain", [{"summary": "test"}])
+        assert result["action"] == "skipped"
+        assert "unknown domain" in result["reason"]
+
 
 # ── Prompt Building Tests ─────────────────────────────────
 
@@ -801,11 +1359,15 @@ class TestPromptBuilding:
         prompt = build_system_prompt("en")
         assert "user profile analysis" in prompt.lower()
         assert "JSON" in prompt
+        assert "PROJECT DESCRIPTIONS" in prompt
+        assert "WORK TYPE DISTRIBUTION" in prompt
 
     def test_system_prompt_chinese(self):
         prompt = build_system_prompt("zh")
         assert "用户画像" in prompt
         assert "JSON" in prompt
+        assert "PROJECT DESCRIPTIONS" in prompt
+        assert "WORK TYPE DISTRIBUTION" in prompt
 
     def test_user_prompt_contains_evidence(self):
         bundle = EvidenceBundle(user_name="Test", total_messages=100)
