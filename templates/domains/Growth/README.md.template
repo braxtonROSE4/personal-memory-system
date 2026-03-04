@@ -1,0 +1,22 @@
+# Growth — 增长策略知识中心
+
+## 板块定位
+
+增长策略、用户获取、KOL 合作、SEO 优化的方法论和案例知识中心。
+
+---
+
+## 目录结构
+
+```
+Growth/
+├── README.md                      ← 你正在看的文件
+├── CLAUDE.md                      ← 增长策略 Agent 指令
+├── content-index.md               ← 知识索引
+└── Good_articles_growth/          ← 优质增长文章/案例收藏
+```
+
+---
+
+**板块创建日期**：{{INSTALL_DATE}}
+**维护者**：{{USER_NAME}}

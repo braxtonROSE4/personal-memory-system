@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "user": {
+    "name": "{{USER_NAME}}",
+    "role": "{{USER_ROLE}}",
+    "language": "zh"
+  },
+  "domains": {
+    "Product": {
+      "enabled": {{PRODUCT_ENABLED}},
+      "active_project": null
+    },
+    "Growth": {
+      "enabled": {{GROWTH_ENABLED}}
+    }
+  },
+  "system": {
+    "hooks_enabled": true,
+    "mcp_enabled": true,
+    "memory_dir": ".claude/memory",
+    "hooks_dir": ".claude/hooks",
+    "me_dir": "_me",
+    "system_prompt_max_chars": 15000,
+    "heartbeat_interval": 7,
+    "closing_warning_round": 12,
+    "embedding_model": "text-embedding-3-small"
+  },
+  "content_paths": [
+    "_me"
+  ]
+}

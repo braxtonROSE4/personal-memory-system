@@ -1,0 +1,38 @@
+# Product — 产品设计与 PRD 知识中心
+
+## 板块定位
+
+产品设计方法论、PRD 撰写规范与经验、优秀产品案例分析的统一知识中心。
+
+---
+
+## 目录结构
+
+```
+Product/
+├── README.md
+├── PRD/                           ← PRD 写作规范专区（所有项目共享）
+│   ├── CLAUDE.md                  ← PRD 写作专属 Agent 指令
+│   ├── PRD-MAP.md                 ← PRD 关系图谱
+│   ├── content-index.md           ← 知识索引
+│   └── Good_articles_products/    ← 优质产品文章/案例收藏
+│
+└── projects/                      ← 项目工作区
+    └── [项目名]/
+        ├── product-context.md     ← 产品上下文
+        └── PRDs/                  ← 该项目的 PRD 文件
+```
+
+---
+
+## Agent 使用指南
+
+1. PRD 相关任务 → **必须先读取** `PRD/CLAUDE.md`
+2. **识别项目** → 加载对应 `projects/[项目名]/product-context.md`
+3. 参考 `Good_articles_products/` 中的资料
+4. 使用 `PRD-MAP.md` 了解已有 PRD 关系
+
+---
+
+**板块创建日期**：{{INSTALL_DATE}}
+**维护者**：{{USER_NAME}}

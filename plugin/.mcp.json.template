@@ -1,0 +1,9 @@
+{
+  "personal-memory-system": {
+    "command": "node",
+    "args": ["{{MCP_SERVER_PATH}}"],
+    "env": {
+      "CLAUDE_PROJECT_DIR": "{{HOME_PROJECT}}"
+    }
+  }
+}

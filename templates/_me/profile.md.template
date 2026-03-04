@@ -1,0 +1,18 @@
+# 用户档案
+
+> 此文件是 Layer 0 核心注入源。SessionStart Hook 会自动读取全文并注入每次会话。
+
+## 基本信息
+
+- 姓名：{{USER_NAME}}
+- 角色：{{USER_ROLE}}
+- 公司/产品：{{COMPANY_PRODUCT}}
+- 当前阶段：{{CURRENT_STAGE}}
+
+## 负责板块
+
+{{RESPONSIBILITIES}}
+
+## 当前工作重心
+<!-- 每周/月更新 -->
+{{WORK_FOCUS}}

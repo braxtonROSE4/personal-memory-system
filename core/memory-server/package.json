@@ -1,0 +1,27 @@
+{
+  "name": "memory-search",
+  "version": "1.0.0",
+  "description": "MCP Server for personal knowledge base semantic search",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "index": "node dist/indexer.js",
+    "index:force": "node dist/indexer.js --force"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "better-sqlite3": "^11.0.0",
+    "openai": "^4.0.0",
+    "sqlite-vec": "^0.1.6",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^4.0.18"
+  }
+}
