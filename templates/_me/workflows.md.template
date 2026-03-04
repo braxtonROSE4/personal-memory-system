@@ -47,7 +47,7 @@
 ## General Wrap-up
 
 After completing any workflow, execute the following checklist:
-1. Are there any pending content-index updates? → Execute them
+1. Any files in Good_articles not indexed in content-index.md? → Read the file and append index entry
 2. Were there any lessons worth capturing that haven't been written yet? → Write them
 3. Were new files created? → Remind the user to update the README
 4. One-sentence summary of this session's output
@@ -102,7 +102,7 @@ After completing any workflow, execute the following checklist:
 ## 通用收尾
 
 每个工作流完成后，执行以下清单：
-1. 有未执行的 content-index 更新标注吗？→ 执行
+1. Good_articles 中有未索引到 content-index.md 的文件吗？→ 读取文件并追加索引条目
 2. 本次有没有值得沉淀但还没写入的经验？→ 写入
 3. 新增了文件吗？→ 提醒用户更新 README
 4. 一句话总结本次产出

@@ -157,7 +157,7 @@ Additionally, these signals still require immediate action at the end of the cur
 |--------|-----------------|-------|
 | User corrected output | Read writing-style.md → append → inform user | Just say "noted" without writing file |
 | Found reusable lesson | Read lessons.md → find next number → append → inform user | Say "should update" without doing it |
-| Referenced new external material | Mark "[pending content-index update]" at end of reply | Forget to mark |
+| Added reference material to Good_articles | Read file → generate index entry (filename/date/insights/tags) → append to corresponding content-index.md | Forget or just "mark for later" |
 | User expressed new preference | Read preferences.md → append → inform user | Just remember verbally |
 
 Core principle: Act on signals immediately, don't batch them. Inform user in one sentence after each action.
@@ -166,7 +166,7 @@ Core principle: Act on signals immediately, don't batch them. Inform user in one
 
 When task is complete (don't wait for user to say "done"), execute this checklist:
 
-1. Any pending content-index update marks? → Execute
+1. Any files in Good_articles not indexed in content-index.md? → Read the file and append index entry
 2. Any valuable lessons not yet written? → Write them
 3. New files added? → Remind user to update README
 4. One-sentence summary of this session's output
@@ -359,7 +359,7 @@ Stop Hook 在每 7 轮自动注入心跳回顾指令。收到指令后，**在�
 |------|---------|------|
 | 用户纠正了输出 | 读 writing-style.md → 追加 → 告知用户 | 只说"我记住了"而不写文件 |
 | 发现可复用经验 | 读 lessons.md → 找下一编号 → 追加 → 告知用户 | 说"建议更新"而自己不做 |
-| 引用了新外部资料 | 回复末尾标注"[待更新 content-index]" | 忘记标注 |
+| 新增参考资料到 Good_articles | 立即读取文件 → 生成索引条目（文件名/日期/要点/标签）→ 追加到对应 content-index.md | 忘记或"标记待后续处理" |
 | 用户表达新偏好 | 读 preferences.md → 追加 → 告知用户 | 只是口头记住 |
 
 核心原则：看到信号就做，不要攒到结尾。每次做完告知用户一句话。
@@ -368,7 +368,7 @@ Stop Hook 在每 7 轮自动注入心跳回顾指令。收到指令后，**在�
 
 当任务完成时（不要等用户说"结束"），执行以下清单：
 
-1. 有未执行的 content-index 更新标注吗？→ 执行
+1. Good_articles 中有未索引到 content-index.md 的文件吗？→ 读取文件并追加索引条目
 2. 本次有没有值得沉淀但还没写入的经验？→ 写入
 3. 新增了文件吗？→ 提醒用户更新 README
 4. 一句话总结本次产出
