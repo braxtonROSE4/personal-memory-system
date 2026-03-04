@@ -190,6 +190,82 @@ def check_profile_freshness(project_dir: Path, lang: str = "en") -> str:
     return ""
 
 
+def check_unindexed_articles(project_dir: Path, lang: str = "en") -> str:
+    """Check for Good_articles files not indexed in content-index.md."""
+    domains = {
+        "PRD": (
+            project_dir / "Product" / "PRD" / "Good_articles_products",
+            project_dir / "Product" / "PRD" / "content-index.md",
+        ),
+        "Growth": (
+            project_dir / "Growth" / "Good_articles_growth",
+            project_dir / "Growth" / "content-index.md",
+        ),
+    }
+
+    unindexed = {}
+    for domain, (articles_dir, index_file) in domains.items():
+        if not articles_dir.exists():
+            continue
+
+        # Collect article filenames
+        article_files = set()
+        for f in articles_dir.rglob("*.md"):
+            if f.name.lower() == "readme.md":
+                continue
+            article_files.add(f.name)
+
+        if not article_files:
+            continue
+
+        # Parse content-index.md table to get indexed filenames
+        indexed_files = set()
+        if index_file.exists():
+            for line in read_text(index_file).split("\n"):
+                line = line.strip()
+                if not line.startswith("|"):
+                    continue
+                cols = [c.strip() for c in line.split("|")]
+                # cols[0] is empty (before first |), cols[1] is filename
+                if len(cols) >= 3 and cols[1] and cols[1] not in ("文件名", "-----", "----"):
+                    # Skip header row, separator, placeholder
+                    if not cols[1].startswith("_") and not cols[1].startswith("-"):
+                        indexed_files.add(cols[1])
+
+        missing = sorted(article_files - indexed_files)
+        if missing:
+            unindexed[domain] = missing
+
+    if not unindexed:
+        return ""
+
+    return _format_unindexed_message(unindexed, lang)
+
+
+def _format_unindexed_message(unindexed: dict, lang: str) -> str:
+    """Format the unindexed articles message."""
+    total = sum(len(files) for files in unindexed.values())
+
+    if lang == "zh":
+        parts = [f"⚠️ 有 {total} 个参考资料未索引到 content-index.md："]
+        for domain, files in unindexed.items():
+            for f in files:
+                parts.append(f"  - [{domain}] {f}")
+        parts.append("")
+        parts.append("**请在本次会话中处理**：读取每个文件 → 生成索引条目（文件名 | 添加日期 | 核心要点 | 标签）→ 追加到对应 content-index.md 的参考资料表格中。")
+        parts.append("如果用户的任务更紧急，先询问用户是否现在处理。")
+    else:
+        parts = [f"⚠️ {total} reference article(s) not indexed in content-index.md:"]
+        for domain, files in unindexed.items():
+            for f in files:
+                parts.append(f"  - [{domain}] {f}")
+        parts.append("")
+        parts.append("**Action required**: Read each file → generate index entry (filename | date | key insights | tags) → append to the corresponding content-index.md reference table.")
+        parts.append("If the user's task is more urgent, ask whether to process these now.")
+
+    return "\n".join(parts)
+
+
 def load_style_rules(project_dir: Path, lang: str = "en") -> str:
     """Extract structured style rules from writing-style.md + response-format.md."""
     style_file = project_dir / "_me" / "writing-style.md"
@@ -579,6 +655,7 @@ def format_system_message(
     index_sync_warning: str = "",
     closing_gaps_warning: str = "",
     profile_freshness: str = "",
+    unindexed_articles: str = "",
     lang: str = "en",
 ) -> str:
     """Assemble Layer 0 systemMessage."""
@@ -644,6 +721,11 @@ def format_system_message(
     else:
         parts.append(msg("no_new_content", lang))
     parts.append("")
+
+    # Unindexed articles warning
+    if unindexed_articles:
+        parts.append(unindexed_articles)
+        parts.append("")
 
     # System warnings
     warnings = [w for w in [index_sync_warning, closing_gaps_warning] if w]
@@ -729,12 +811,16 @@ def main():
         # 8.6. Profile freshness check
         profile_freshness = check_profile_freshness(project_dir, lang)
 
+        # 8.7. Unindexed articles check
+        unindexed_articles = check_unindexed_articles(project_dir, lang)
+
         # 9. Assemble + truncate
         message = format_system_message(
             profile, style_rules, lessons, preferences,
             domain_summaries, new_files, active_work, pending_learnings,
             last_session, index_sync_warning, closing_gaps_warning,
             profile_freshness=profile_freshness,
+            unindexed_articles=unindexed_articles,
             lang=lang,
         )
 
