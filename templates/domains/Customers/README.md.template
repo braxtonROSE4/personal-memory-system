@@ -1,0 +1,46 @@
+{{#LANGUAGE_ZH}}
+# Customers — 客户智能知识中心
+
+## 板块定位
+
+客户反馈分析、用户研究、Review 管理、客户成功、支持流程的知识中心。
+
+---
+
+## 目录结构
+
+```
+Customers/
+├── README.md                      ← 你正在看的文件
+├── content-index.md               ← 知识索引
+└── Good_articles_customers/       ← 优质客户研究文章/案例收藏
+```
+
+---
+
+**板块创建日期**：{{INSTALL_DATE}}
+**维护者**：{{USER_NAME}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Customers — Customer Intelligence Knowledge Center
+
+## Purpose
+
+A knowledge center for customer feedback analysis, user research, review management, customer success, and support workflows.
+
+---
+
+## Directory Structure
+
+```
+Customers/
+├── README.md                      ← You are reading this file
+├── content-index.md               ← Knowledge index
+└── Good_articles_customers/       ← Curated customer research articles/case studies
+```
+
+---
+
+**Created**: {{INSTALL_DATE}}
+**Maintainer**: {{USER_NAME}}
+{{/LANGUAGE_EN}}

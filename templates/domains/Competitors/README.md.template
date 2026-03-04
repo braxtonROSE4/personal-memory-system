@@ -1,0 +1,46 @@
+{{#LANGUAGE_ZH}}
+# Competitors — 竞争情报知识中心
+
+## 板块定位
+
+竞品分析、市场情报、竞争格局追踪、差异化定位研究的知识中心。
+
+---
+
+## 目录结构
+
+```
+Competitors/
+├── README.md                      ← 你正在看的文件
+├── content-index.md               ← 知识索引
+└── Good_articles_competitors/     ← 优质竞品分析文章/案例收藏
+```
+
+---
+
+**板块创建日期**：{{INSTALL_DATE}}
+**维护者**：{{USER_NAME}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Competitors — Competitive Intelligence Knowledge Center
+
+## Purpose
+
+A knowledge center for competitive analysis, market intelligence, competitive landscape tracking, and differentiation research.
+
+---
+
+## Directory Structure
+
+```
+Competitors/
+├── README.md                      ← You are reading this file
+├── content-index.md               ← Knowledge index
+└── Good_articles_competitors/     ← Curated competitive analysis articles/case studies
+```
+
+---
+
+**Created**: {{INSTALL_DATE}}
+**Maintainer**: {{USER_NAME}}
+{{/LANGUAGE_EN}}

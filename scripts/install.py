@@ -196,11 +196,21 @@ def install_domain(install_path, repo_root, domain_name, replacements, force=Fal
             print(f"  Skipped (exists): {domain_name}/{target_name}")
 
     # Create necessary subdirectories
-    if domain_name == "Product":
-        (domain_dest / "PRD" / "Good_articles_products").mkdir(parents=True, exist_ok=True)
-        (domain_dest / "projects").mkdir(parents=True, exist_ok=True)
-    elif domain_name == "Growth":
-        (domain_dest / "Good_articles_growth").mkdir(parents=True, exist_ok=True)
+    good_articles_map = {
+        "Product": ["PRD/Good_articles_products", "projects"],
+        "Growth": ["Good_articles_growth"],
+        "Fundraising": ["Good_articles_fundraising"],
+        "Hiring": ["Good_articles_hiring"],
+        "Finance": ["Good_articles_finance"],
+        "Competitors": ["Good_articles_competitors"],
+        "Operations": ["Good_articles_operations"],
+        "Customers": ["Good_articles_customers"],
+        "Sales": ["Good_articles_sales"],
+        "Catalog": ["Good_articles_catalog"],
+        "Advertising": ["Good_articles_advertising"],
+    }
+    for subdir in good_articles_map.get(domain_name, []):
+        (domain_dest / subdir).mkdir(parents=True, exist_ok=True)
 
 
 def install_hooks(install_path, repo_root):
@@ -387,7 +397,9 @@ def main():
                 "embedding_model": "text-embedding-3-small"
             }
         }
-        for domain in ["Product", "Growth"]:
+        for domain in ["Product", "Growth", "Fundraising", "Hiring", "Finance",
+                       "Competitors", "Operations", "Customers", "Sales",
+                       "Catalog", "Advertising"]:
             config["domains"][domain] = {
                 "enabled": domain in enabled_domains,
                 "active_project": None

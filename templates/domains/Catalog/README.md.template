@@ -1,0 +1,46 @@
+{{#LANGUAGE_ZH}}
+# Catalog — 产品目录与选品知识中心
+
+## 板块定位
+
+产品目录管理、选品调研、SKU 规划、Listing 优化、供应商管理的知识中心。
+
+---
+
+## 目录结构
+
+```
+Catalog/
+├── README.md                      ← 你正在看的文件
+├── content-index.md               ← 知识索引
+└── Good_articles_catalog/         ← 优质选品/目录管理文章收藏
+```
+
+---
+
+**板块创建日期**：{{INSTALL_DATE}}
+**维护者**：{{USER_NAME}}
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# Catalog — Product Catalog & Sourcing Knowledge Center
+
+## Purpose
+
+A knowledge center for product catalog management, product sourcing research, SKU planning, listing optimization, and supplier management.
+
+---
+
+## Directory Structure
+
+```
+Catalog/
+├── README.md                      ← You are reading this file
+├── content-index.md               ← Knowledge index
+└── Good_articles_catalog/         ← Curated catalog/sourcing articles/case studies
+```
+
+---
+
+**Created**: {{INSTALL_DATE}}
+**Maintainer**: {{USER_NAME}}
+{{/LANGUAGE_EN}}
