@@ -1078,14 +1078,19 @@ def main():
     if not args.skip_bootstrap and report["overall_success"]:
         print(f"\n[Phase 9] Launching bootstrap agent...")
         print(f"  Analyzing conversation history to build your profile...")
-        print(f"  This runs in the background (1-2 minutes).")
+        print(f"  Using Claude AI for intelligent extraction...")
+        print(f"  This runs in the background (2-5 minutes depending on data size).")
 
         bootstrap_script = repo_root / "scripts" / "bootstrap.py"
         if bootstrap_script.exists():
             try:
                 log_file = open(install_path / ".bootstrap-log.txt", "w")
-                bootstrap_args = [sys.executable, str(bootstrap_script),
-                                  "--install-dir", str(install_path), "--background"]
+                bootstrap_args = [
+                    sys.executable, str(bootstrap_script),
+                    "--install-dir", str(install_path),
+                    "--background",
+                    "--max-sessions", "300",
+                ]
                 # Pass seeds file to bootstrap if available
                 seeds_file = install_path / ".interview-seeds.json"
                 if seeds_file.exists():
@@ -1098,6 +1103,8 @@ def main():
                 bootstrap_launched = True
                 print(f"  ✅ Bootstrap launched in background")
                 print(f"  Log: {install_path / '.bootstrap-log.txt'}")
+                print(f"\n  💡 To check bootstrap progress:")
+                print(f"     tail -f {install_path / '.bootstrap-log.txt'}")
             except Exception as e:
                 print(f"  ⚠️  Bootstrap launch failed: {e}")
         else:

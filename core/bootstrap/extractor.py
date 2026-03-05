@@ -559,9 +559,9 @@ class LearningExtractor:
                 seen.add(key)
                 unique.append(c)
 
-        # Keep only high/medium confidence, increased limit to 100
+        # Keep only high/medium confidence, increased limit to 500
         filtered = [c for c in unique if c.get("confidence") in ("high", "medium")]
-        return filtered[:100]  # Increased from 30 to 100
+        return filtered[:500]  # Increased from 30 to 500
 
     def _detect_corrections(self, messages: list[dict]) -> list[dict]:
         results = []

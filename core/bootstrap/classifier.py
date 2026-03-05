@@ -18,11 +18,50 @@ from pathlib import Path
 from typing import Optional
 
 
+# Dynamically discover domains from templates/domains directory
+def _discover_domains() -> dict[str, dict]:
+    """Discover available domains from templates/domains directory.
+
+    Returns:
+        Dict mapping domain name to {path, prefix}
+    """
+    # Find templates/domains directory
+    script_dir = Path(__file__).parent
+    repo_root = script_dir.parent.parent
+    domains_dir = repo_root / "templates" / "domains"
+
+    if not domains_dir.exists():
+        # Fallback to hardcoded domains if templates not found
+        return {
+            "product": {"path": "Product/PRD/CLAUDE.md", "prefix": "L"},
+            "growth": {"path": "Growth/CLAUDE.md", "prefix": "GR"},
+        }
+
+    domains = {}
+    for domain_path in sorted(domains_dir.iterdir()):
+        if not domain_path.is_dir() or domain_path.name.startswith('.'):
+            continue
+
+        domain_name = domain_path.name.lower()
+
+        # Determine target path and prefix based on domain name
+        if domain_name == "product":
+            domains[domain_name] = {"path": "Product/PRD/CLAUDE.md", "prefix": "L"}
+        elif domain_name == "growth":
+            domains[domain_name] = {"path": "Growth/CLAUDE.md", "prefix": "GR"}
+        else:
+            # For other domains, use capitalized name
+            cap_name = domain_path.name
+            domains[domain_name] = {
+                "path": f"{cap_name}/CLAUDE.md",
+                "prefix": domain_name[:2].upper()
+            }
+
+    return domains
+
+
 # Domain → target file path (relative to install_dir) + ID prefix
-DOMAIN_TARGETS = {
-    "product": {"path": "Product/PRD/CLAUDE.md", "prefix": "L"},
-    "growth": {"path": "Growth/CLAUDE.md", "prefix": "GR"},
-}
+DOMAIN_TARGETS = _discover_domains()
 
 # ── Keyword fallback tables (used when LLM is unavailable) ──
 
@@ -37,6 +76,41 @@ DOMAIN_KEYWORDS = {
         "增长", "获客", "SEO", "营销", "KOL", "转化", "留存", "漏斗",
         "CAC", "LTV", "渠道", "内容营销", "growth", "acquisition",
         "marketing", "conversion", "retention", "funnel",
+    ],
+    "advertising": [
+        "广告", "投放", "ROI", "CPC", "CPM", "广告创意", "广告优化",
+        "advertising", "ad campaign", "ad creative",
+    ],
+    "competitors": [
+        "竞品", "竞争", "对手", "市场定位", "差异化", "competitor",
+        "competitive analysis", "market positioning",
+    ],
+    "customers": [
+        "用户研究", "用户反馈", "客户成功", "客户满意度", "NPS",
+        "customer research", "user feedback", "customer success",
+    ],
+    "finance": [
+        "财务", "成本", "收入", "利润", "预算", "ROI", "finance",
+        "financial planning", "cost control", "revenue model",
+    ],
+    "fundraising": [
+        "融资", "投资人", "估值", "pitch", "term sheet", "fundraising",
+        "investor", "valuation",
+    ],
+    "hiring": [
+        "招聘", "面试", "团队建设", "人才", "hiring", "recruitment",
+        "interview", "team building",
+    ],
+    "operations": [
+        "运营", "流程", "效率", "工具", "operations", "process",
+        "efficiency", "workflow",
+    ],
+    "sales": [
+        "销售", "客户开发", "成交", "销售策略", "sales", "customer development",
+        "closing", "sales strategy",
+    ],
+    "catalog": [
+        "目录", "SKU", "分类", "catalog", "taxonomy", "categorization",
     ],
 }
 
@@ -56,10 +130,14 @@ def classify_lessons_semantic(candidates: list[dict]) -> dict[str, list]:
     Falls back to keyword matching if LLM is unavailable.
 
     Returns:
-        {"general": [...], "product": [...], "growth": [...]}
+        {"general": [...], "product": [...], "growth": [...], ...}
+        (includes all discovered domains)
     """
     if not candidates:
-        return {"general": [], "product": [], "growth": []}
+        result = {"general": []}
+        for domain in DOMAIN_TARGETS.keys():
+            result[domain] = []
+        return result
 
     result = _classify_with_llm(candidates)
     if result is not None:
@@ -78,9 +156,13 @@ def classify_lessons(candidates: list[dict]) -> dict[str, list]:
     3. Otherwise → general
 
     Returns:
-        {"general": [...], "product": [...], "growth": [...]}
+        {"general": [...], "product": [...], "growth": [...], ...}
+        (includes all discovered domains)
     """
-    result = {"general": [], "product": [], "growth": []}
+    # Initialize result with all discovered domains
+    result = {"general": []}
+    for domain in DOMAIN_TARGETS.keys():
+        result[domain] = []
 
     for candidate in candidates:
         parts = [candidate.get("summary", "")]

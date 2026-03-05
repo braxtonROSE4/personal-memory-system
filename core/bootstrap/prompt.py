@@ -39,6 +39,42 @@ def build_system_prompt(lang: str = "en") -> str:
 - 用户擅长的工作类型（big wins）— 用于推断核心能力
 - 需要改进的方面（what's hindering）— 可转化为用户偏好
 
+## 🔥 提取强度要求（核心变更）
+
+**这是海量数据，必须充分利用。你正在分析的消息数量会在证据中显示。**
+
+**强制量化目标**：
+- 每 1000 条消息至少提取 10 条有价值信息点
+- 如果有 35,000 条消息 → 至少 350 条信息点
+- 如果有 10,000 条消息 → 至少 100 条信息点
+- 信息点分布到 8 个维度：画像、工作内容、技术栈、习惯、沟通、经验、领域知识、痛点
+
+**置信度标准（已放宽）**：
+- ✅ high confidence — 必须提取
+- ✅ medium confidence — 必须提取
+- ❌ low confidence — 排除
+- **宁可多提取后人工筛选，不要遗漏有价值信息**
+
+**"经验教训"的扩展定义**（不限于传统"踩坑"）：
+- ✅ 用户的工作习惯（如"喜欢用表格整理信息"、"倾向于先问清楚需求再动手"）
+- ✅ 技术选择偏好（如"优先使用 TypeScript"、"避免使用 X 库"）
+- ✅ 沟通模式（如"习惯用代码示例说明问题"、"喜欢分步骤确认"）
+- ✅ 项目管理方式（如"习惯用 TODO 列表跟踪任务"、"每天开始前先回顾昨天进度"）
+- ✅ 工具使用技巧（如"经常用 grep 搜索代码"、"习惯用 git stash 暂存改动"）
+- ✅ 踩过的坑（如"曾因 X 导致 Y 问题"、"Z 配置容易出错"）
+- ✅ 成功经验（如"用 A 方法解决了 B 问题"、"C 模式提升了效率"）
+- ✅ 决策模式（如"遇到性能问题优先 profiling"、"新功能先做 MVP 验证"）
+
+**多维度并行分析**（在你的思考过程中同时关注）：
+1. 用户画像（角色、技能、领域）
+2. 工作内容（项目、任务、目标）
+3. 技术栈与工具（编程语言、框架、工具链）
+4. 工作习惯与偏好（时间管理、任务拆解、协作方式）
+5. 沟通风格与表达方式（消息长度、用词习惯、结构偏好）
+6. 经验教训（通用，跨领域适用）
+7. 领域专属知识（product/growth 特定经验）
+8. 痛点与改进机会（friction points、未满足需求）
+
 ## 输出要求
 
 你必须输出一个 JSON 对象，包含以下 key：
@@ -86,18 +122,49 @@ def build_system_prompt(lang: str = "en") -> str:
 
 4. `lessons` — 通用经验教训表格行（Markdown 表格行格式），每行：
    `| G编号 | 经验内容 | bootstrap分析 | 适用场景 | 关键词1,关键词2 |`
+
+   **最少数量要求**：
+   - 如果总消息数 >= 30,000 → 至少 60 行
+   - 如果总消息数 >= 10,000 → 至少 20 行
+   - 如果总消息数 >= 5,000 → 至少 10 行
+   - 如果总消息数 < 5,000 → 至少 5 行
+
    注意：只包含跨领域通用的经验。领域专属经验放在 domain_lessons 中。
    **可以将 Insights 的 friction points 转化为可操作的经验教训。**
 
 5. `domain_lessons` — 领域分类的经验教训（JSON 对象），结构：
    {
      "product": [{"summary": "经验内容", "type": "类型", "source": "bootstrap分析"}],
-     "growth": [{"summary": "经验内容", "type": "类型", "source": "bootstrap分析"}]
+     "growth": [{"summary": "经验内容", "type": "类型", "source": "bootstrap分析"}],
+     "advertising": [...],
+     "catalog": [...],
+     "competitors": [...],
+     "customers": [...],
+     "finance": [...],
+     "fundraising": [...],
+     "hiring": [...],
+     "operations": [...],
+     "sales": [...]
    }
 
-   分类标准：
+   **提取强度要求**：
+   - 根据证据中的领域信号，将经验教训分配到对应领域
+   - 每个有明确信号的领域都应该有相应数量的条目
+   - 总提取量应符合前述"每 1000 条消息至少 10 条信息点"的要求
+   - 如果某个领域在用户对话中完全没有出现，该领域可以为空数组
+
+   分类标准（示例）：
    - product: 关于 PRD 写作、产品设计、功能设计、信息架构、用户流程、异常处理
    - growth: 关于用户获取、SEO、营销、转化、留存、增长策略
+   - advertising: 关于广告投放、广告创意、广告优化、ROI 分析
+   - competitors: 关于竞品分析、市场定位、差异化策略
+   - customers: 关于用户研究、用户反馈、客户成功
+   - finance: 关于财务规划、成本控制、收入模型
+   - fundraising: 关于融资策略、投资人沟通、估值
+   - hiring: 关于招聘流程、面试技巧、团队建设
+   - operations: 关于运营流程、效率优化、工具选型
+   - sales: 关于销售策略、客户开发、成交技巧
+   - catalog: 关于产品目录、SKU 管理、分类体系
    - 跨领域通用的保留在 lessons（不放 domain_lessons）
    - 所有 high/medium confidence 的候选都应该出现在某个桶中
    - Insights 的 friction points 也可以按领域分类到这里
@@ -107,13 +174,14 @@ def build_system_prompt(lang: str = "en") -> str:
 - 只基于提供的证据推断，不确定的写 "TBD"
 - 用中文输出所有内容
 - 不要编造不存在的信息
-- 经验教训只提取有高置信度证据支持的
+- **经验教训提取 high 和 medium confidence 的（已放宽标准）**
 - 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高
 - 如果有 Insights 数据，优先使用它的 project areas 写项目描述
 - 工作模式的分类名要贴合用户角色（不用 coding/research 这种开发者术语）
 - 角色特定章节是可选的，只在有足够证据时添加
 - 项目名称已经过预处理，如仍看到类似文件路径的名称，请提取有意义的项目名部分
-- 输出纯 JSON，不要加 markdown 代码块标记"""
+- 输出纯 JSON，不要加 markdown 代码块标记
+- **必须达到上述最少数量要求，这是强制性的**"""
 
     return """You are a user profile analysis expert. Your task is to infer and generate a user profile based on evidence from the user's conversation history with Claude Code.
 
@@ -129,6 +197,42 @@ You will receive two types of evidence:
 - Known pain points and friction points — can be converted to lessons learned
 - User's strengths (big wins) — used to infer core competencies
 - Areas needing improvement (what's hindering) — can be converted to user preferences
+
+## 🔥 Extraction Intensity Requirements (Core Change)
+
+**This is massive data that must be fully utilized. The message count will be shown in the evidence.**
+
+**Mandatory Quantitative Targets**:
+- Extract at least 10 valuable information points per 1,000 messages
+- If 35,000 messages → at least 350 information points
+- If 10,000 messages → at least 100 information points
+- Distribute information across 8 dimensions: profile, work content, tech stack, habits, communication, lessons, domain knowledge, pain points
+
+**Confidence Standards (Relaxed)**:
+- ✅ high confidence — must extract
+- ✅ medium confidence — must extract
+- ❌ low confidence — exclude
+- **Better to extract more for manual filtering than to miss valuable information**
+
+**Expanded Definition of "Lessons Learned"** (not limited to traditional "mistakes"):
+- ✅ Work habits (e.g., "prefers organizing info in tables", "tends to clarify requirements before starting")
+- ✅ Technology preferences (e.g., "prioritizes TypeScript", "avoids library X")
+- ✅ Communication patterns (e.g., "uses code examples to explain problems", "prefers step-by-step confirmation")
+- ✅ Project management approaches (e.g., "uses TODO lists to track tasks", "reviews yesterday's progress each morning")
+- ✅ Tool usage techniques (e.g., "frequently uses grep to search code", "uses git stash for temporary changes")
+- ✅ Pitfalls encountered (e.g., "X caused Y problem", "Z configuration is error-prone")
+- ✅ Success patterns (e.g., "solved B problem with A method", "C pattern improved efficiency")
+- ✅ Decision patterns (e.g., "profiles first when facing performance issues", "validates MVP before building full features")
+
+**Multi-dimensional Parallel Analysis** (consider simultaneously in your thinking):
+1. User profile (role, skills, domain)
+2. Work content (projects, tasks, goals)
+3. Tech stack & tools (languages, frameworks, toolchain)
+4. Work habits & preferences (time management, task breakdown, collaboration style)
+5. Communication style & expression (message length, word choice, structure preferences)
+6. Lessons learned (general, cross-domain applicable)
+7. Domain-specific knowledge (product/growth specific experiences)
+8. Pain points & improvement opportunities (friction points, unmet needs)
 
 ## Output Requirements
 
@@ -177,18 +281,49 @@ Can infer core competencies from Insights big wins.
 
 4. `lessons` — Lesson table rows (Markdown table row format), each row:
    `| G{number} | Lesson content | bootstrap analysis | Applicable scenario | keyword1,keyword2 |`
+
+   **Minimum Quantity Requirements**:
+   - If total messages >= 30,000 → at least 60 rows
+   - If total messages >= 10,000 → at least 20 rows
+   - If total messages >= 5,000 → at least 10 rows
+   - If total messages < 5,000 → at least 5 rows
+
    Note: Only include cross-domain general lessons. Domain-specific lessons go in domain_lessons.
    **Can convert Insights friction points into actionable lessons learned.**
 
 5. `domain_lessons` — Domain-classified lessons (JSON object), structure:
    {
      "product": [{"summary": "lesson content", "type": "type", "source": "bootstrap analysis"}],
-     "growth": [{"summary": "lesson content", "type": "type", "source": "bootstrap analysis"}]
+     "growth": [{"summary": "lesson content", "type": "type", "source": "bootstrap analysis"}],
+     "advertising": [...],
+     "catalog": [...],
+     "competitors": [...],
+     "customers": [...],
+     "finance": [...],
+     "fundraising": [...],
+     "hiring": [...],
+     "operations": [...],
+     "sales": [...]
    }
 
-   Classification criteria:
-   - product: About PRD writing, product design, feature design, information architecture, user flows
+   **Extraction Intensity Requirements**:
+   - Distribute lessons to domains based on domain signals in the evidence
+   - Each domain with clear signals should have corresponding entries
+   - Total extraction should meet the "at least 10 info points per 1,000 messages" requirement
+   - If a domain has no presence in user conversations, it can be an empty array
+
+   Classification criteria (examples):
+   - product: About PRD writing, product design, feature design, information architecture, user flows, exception handling
    - growth: About user acquisition, SEO, marketing, conversion, retention, growth strategy
+   - advertising: About ad campaigns, ad creative, ad optimization, ROI analysis
+   - competitors: About competitive analysis, market positioning, differentiation strategy
+   - customers: About user research, user feedback, customer success
+   - finance: About financial planning, cost control, revenue models
+   - fundraising: About fundraising strategy, investor communication, valuation
+   - hiring: About recruitment process, interview techniques, team building
+   - operations: About operational processes, efficiency optimization, tool selection
+   - sales: About sales strategy, customer development, closing techniques
+   - catalog: About product catalog, SKU management, taxonomy
    - Cross-domain general lessons stay in lessons (not in domain_lessons)
    - All high/medium confidence candidates should appear in some bucket
    - Insights friction points can also be classified by domain here
@@ -198,13 +333,14 @@ Can infer core competencies from Insights big wins.
 - Only infer from provided evidence, use "TBD" for uncertain items
 - Output in English
 - Do not fabricate information that doesn't exist in the evidence
-- Only extract lessons with high-confidence evidence support
+- **Extract lessons with high AND medium confidence (relaxed standard)**
 - If the evidence contains a "USER SELF-DESCRIPTION" section, this has highest priority
 - If Insights data is available, prioritize its project areas for project descriptions
 - Work pattern categories should be role-appropriate, not raw internal labels
 - Role-specific section is optional, only add when there's sufficient evidence
 - Project names have been pre-processed; extract meaningful parts from any remaining path-like names
-- Output pure JSON, do not add markdown code block markers"""
+- Output pure JSON, do not add markdown code block markers
+- **Must meet the minimum quantity requirements above — this is mandatory**"""
 
 
 def build_user_prompt(evidence: EvidenceBundle) -> str:
@@ -234,6 +370,7 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
         Dict with keys: profile, writing_style, preferences, lessons
         None if invocation fails
     """
+    print("  [DEBUG] invoke_claude called, starting subprocess...")
     system_prompt = build_system_prompt(lang)
     user_prompt = build_user_prompt(evidence)
 
@@ -247,24 +384,29 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
     try:
         # Unset CLAUDECODE to allow invocation from within a Claude Code session
         env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        print("  [DEBUG] Running subprocess.run with claude -p...")
         result = subprocess.run(
             ["claude", "-p", full_prompt, "--output-format", "json"],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=300,
             env=env,
             stdin=subprocess.DEVNULL,
+            cwd=os.getcwd(),
         )
+        print(f"  [DEBUG] subprocess completed, returncode={result.returncode}")
 
         if result.returncode != 0:
-            print(f"    claude -p failed (exit {result.returncode})", file=sys.stderr)
+            print(f"    ❌ claude -p failed (exit {result.returncode})")
             if result.stderr:
-                print(f"    stderr: {result.stderr[:200]}", file=sys.stderr)
+                print(f"    stderr: {result.stderr[:500]}")
+            if result.stdout:
+                print(f"    stdout: {result.stdout[:500]}")
             return None
 
         output = result.stdout.strip()
         if not output:
-            print("    claude -p returned empty output", file=sys.stderr)
+            print("    ❌ claude -p returned empty output")
             return None
 
         # Parse the JSON output
@@ -275,7 +417,8 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
             # Try to extract JSON from the response
             parsed = _extract_json_from_text(output)
             if parsed is None:
-                print("    Failed to parse claude -p output as JSON", file=sys.stderr)
+                print("    ❌ Failed to parse claude -p output as JSON")
+                print(f"    Raw output (first 500 chars): {output[:500]}")
                 return None
 
         # The response might be wrapped in a result field
@@ -305,17 +448,20 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
                         if extracted and "profile" in extracted:
                             return extracted
 
-        print("    claude -p output does not contain expected keys", file=sys.stderr)
+        print("    ❌ claude -p output does not contain expected 'profile' key")
+        print(f"    Available keys: {list(parsed.keys()) if isinstance(parsed, dict) else 'not a dict'}")
         return None
 
     except FileNotFoundError:
-        print("    claude command not found", file=sys.stderr)
+        print("    ❌ claude command not found in PATH")
         return None
     except subprocess.TimeoutExpired:
-        print("    claude -p timed out (120s)", file=sys.stderr)
+        print("    ❌ claude -p timed out (300s)")
         return None
     except Exception as e:
-        print(f"    claude -p error: {e}", file=sys.stderr)
+        print(f"    ❌ claude -p error: {e}")
+        import traceback
+        traceback.print_exc()
         return None
 
 

@@ -120,8 +120,8 @@ def main():
     parser.add_argument(
         "--max-sessions",
         type=int,
-        default=50,
-        help="Maximum sessions to sample (default: 50)",
+        default=300,
+        help="Maximum sessions to sample (default: 300)",
     )
     parser.add_argument(
         "--background",
