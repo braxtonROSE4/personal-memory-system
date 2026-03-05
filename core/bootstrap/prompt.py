@@ -123,14 +123,83 @@ def build_system_prompt(lang: str = "en") -> str:
 4. `lessons` — 通用经验教训表格行（Markdown 表格行格式），每行：
    `| G编号 | 经验内容 | bootstrap分析 | 适用场景 | 关键词1,关键词2 |`
 
-   **最少数量要求**：
+   <minimum_quantity>
    - 如果总消息数 >= 30,000 → 至少 60 行
    - 如果总消息数 >= 10,000 → 至少 20 行
    - 如果总消息数 >= 5,000 → 至少 10 行
    - 如果总消息数 < 5,000 → 至少 5 行
+   </minimum_quantity>
+
+   <lesson_distillation_guide>
+   你的任务是从对话记录中提炼可复用的经验教训。这些经验将被用于未来会话的上下文注入，帮助 AI 避免重复错误、应用成功模式。因此，经验必须是**独立可理解、可直接应用**的知识点，而非对话片段的复制粘贴。
+
+   每条经验应包含三个要素：
+   1. **场景/问题**：什么情况下适用？
+   2. **核心洞察**：关键认知是什么？
+   3. **可操作建议**：应该怎么做？
+
+   用一句话（最多 80 字）表达，聚焦核心洞察。
+
+   <examples>
+   <example>
+   <raw_conversation>
+   User: "内容规则这里不对。需要你盘一下浏览器自动化可能都有什么操作。需要抽象一下，然后应用到step和执行项中。"
+   </raw_conversation>
+   <distilled_lesson>
+   浏览器自动化指令设计：先抽象操作类型（导航/交互/提取/等待），再映射到执行步骤，避免直接写步骤导致规则混乱
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   [User requested retry 33 times in this session]
+   </raw_conversation>
+   <distilled_lesson>
+   连续重试超过 5 次 = Agent 理解错了任务目标，应暂停并请用户重新描述需求，而非继续尝试
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   Assistant: "我们用正则 r\"(踩坑|踩了坑|踩过坑|走了弯路)\" 来匹配经验教训"
+   User: "这个不行，真实对话里没人这么说话"
+   </raw_conversation>
+   <distilled_lesson>
+   正则匹配无法捕获隐性经验：真实对话很少出现'踩坑'等格式化措辞，需用 LLM 语义分析识别'做 X 失败 → 改 Y 成功'的模式
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   User: "你写的 PRD 太技术化了，产品经理不会这么写"
+   Assistant: "明白了，我会调整表达方式"
+   </raw_conversation>
+   <distilled_lesson>
+   PRD 写作风格：面向产品团队而非工程师，用业务语言描述功能价值，技术实现细节放在附录或单独文档
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   User: "别一上来就写代码，先问清楚需求"
+   </raw_conversation>
+   <distilled_lesson>
+   需求澄清优先：收到模糊任务时，先用 2-3 个问题确认核心需求和边界条件，再开始实现，避免返工
+   </distilled_lesson>
+   </example>
+   </examples>
+
+   <what_not_to_extract>
+   以下内容不是有效的经验教训，不要提取：
+   - 对话原文片段（"User corrected: ..."）
+   - 事件日志（"User requested retry 33 times"）
+   - 代码片段或正则表达式（`r"(pattern)"`）
+   - 缺乏上下文的碎片信息（"这个不对"、"需要改进"）
+   </what_not_to_extract>
+   </lesson_distillation_guide>
 
    注意：只包含跨领域通用的经验。领域专属经验放在 domain_lessons 中。
-   **可以将 Insights 的 friction points 转化为可操作的经验教训。**
+   可以将 Insights 的 friction points 转化为可操作的经验教训。
 
 5. `domain_lessons` — 领域分类的经验教训（JSON 对象），结构：
    {
@@ -147,13 +216,19 @@ def build_system_prompt(lang: str = "en") -> str:
      "sales": [...]
    }
 
-   **提取强度要求**：
+   <extraction_requirements>
    - 根据证据中的领域信号，将经验教训分配到对应领域
    - 每个有明确信号的领域都应该有相应数量的条目
    - 总提取量应符合前述"每 1000 条消息至少 10 条信息点"的要求
    - 如果某个领域在用户对话中完全没有出现，该领域可以为空数组
+   </extraction_requirements>
 
-   分类标准（示例）：
+   <distillation_standard>
+   与 lessons 相同的提炼标准：提炼成"场景/洞察/建议"结构，独立可理解，一句话表达核心洞察。
+   参考上文 lesson_distillation_guide 中的示例和方法。
+   </distillation_standard>
+
+   <classification_criteria>
    - product: 关于 PRD 写作、产品设计、功能设计、信息架构、用户流程、异常处理
    - growth: 关于用户获取、SEO、营销、转化、留存、增长策略
    - advertising: 关于广告投放、广告创意、广告优化、ROI 分析
@@ -168,20 +243,21 @@ def build_system_prompt(lang: str = "en") -> str:
    - 跨领域通用的保留在 lessons（不放 domain_lessons）
    - 所有 high/medium confidence 的候选都应该出现在某个桶中
    - Insights 的 friction points 也可以按领域分类到这里
+   </classification_criteria>
 
 ## 关键约束
 
 - 只基于提供的证据推断，不确定的写 "TBD"
 - 用中文输出所有内容
 - 不要编造不存在的信息
-- **经验教训提取 high 和 medium confidence 的（已放宽标准）**
+- 经验教训必须经过语义提炼（参考上文 lesson_distillation_guide），而非复制原始对话片段
 - 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高
 - 如果有 Insights 数据，优先使用它的 project areas 写项目描述
 - 工作模式的分类名要贴合用户角色（不用 coding/research 这种开发者术语）
 - 角色特定章节是可选的，只在有足够证据时添加
 - 项目名称已经过预处理，如仍看到类似文件路径的名称，请提取有意义的项目名部分
 - 输出纯 JSON，不要加 markdown 代码块标记
-- **必须达到上述最少数量要求，这是强制性的**"""
+- 必须达到上述最少数量要求，这是强制性的"""
 
     return """You are a user profile analysis expert. Your task is to infer and generate a user profile based on evidence from the user's conversation history with Claude Code.
 
@@ -282,14 +358,83 @@ Can infer core competencies from Insights big wins.
 4. `lessons` — Lesson table rows (Markdown table row format), each row:
    `| G{number} | Lesson content | bootstrap analysis | Applicable scenario | keyword1,keyword2 |`
 
-   **Minimum Quantity Requirements**:
+   <minimum_quantity>
    - If total messages >= 30,000 → at least 60 rows
    - If total messages >= 10,000 → at least 20 rows
    - If total messages >= 5,000 → at least 10 rows
    - If total messages < 5,000 → at least 5 rows
+   </minimum_quantity>
+
+   <lesson_distillation_guide>
+   Your task is to distill reusable lessons from conversation history. These lessons will be injected into future sessions to help the AI avoid repeated mistakes and apply successful patterns. Therefore, lessons must be **self-contained, directly applicable** knowledge points, not copy-pasted conversation snippets.
+
+   Each lesson should contain three elements:
+   1. **Context/Problem**: When does this apply?
+   2. **Core Insight**: What's the key realization?
+   3. **Actionable Guidance**: What should be done?
+
+   Express in one sentence (max 80 words), focusing on the core insight.
+
+   <examples>
+   <example>
+   <raw_conversation>
+   User: "The content rule is wrong here. You need to think through what browser automation operations exist. Need to abstract them, then apply to steps and execution items."
+   </raw_conversation>
+   <distilled_lesson>
+   Browser automation instruction design: abstract operation types first (navigate/interact/extract/wait), then map to execution steps—avoid writing steps directly which causes rule chaos
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   [User requested retry 33 times in this session]
+   </raw_conversation>
+   <distilled_lesson>
+   Continuous retries >5 times = Agent misunderstood task goal; should pause and ask user to re-describe requirements instead of continuing attempts
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   Assistant: "We use regex r\"(mistake|error|pitfall)\" to match lessons learned"
+   User: "That doesn't work, real conversations don't use those phrases"
+   </raw_conversation>
+   <distilled_lesson>
+   Regex matching can't capture implicit lessons: real conversations rarely use formatted phrases like 'hit a pitfall'; need LLM semantic analysis to identify 'tried X failed → changed to Y succeeded' patterns
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   User: "Your PRD is too technical, product managers don't write like this"
+   Assistant: "Got it, I'll adjust the expression"
+   </raw_conversation>
+   <distilled_lesson>
+   PRD writing style: target product teams not engineers, describe feature value in business language, put technical implementation details in appendix or separate docs
+   </distilled_lesson>
+   </example>
+
+   <example>
+   <raw_conversation>
+   User: "Don't jump into coding right away, clarify requirements first"
+   </raw_conversation>
+   <distilled_lesson>
+   Requirements clarification first: when receiving vague tasks, use 2-3 questions to confirm core requirements and boundary conditions before implementation, avoiding rework
+   </distilled_lesson>
+   </example>
+   </examples>
+
+   <what_not_to_extract>
+   The following are not valid lessons and should not be extracted:
+   - Raw conversation quotes ("User corrected: ...")
+   - Event logs ("User requested retry 33 times")
+   - Code snippets or regex patterns (`r"(pattern)"`)
+   - Context-free fragments ("This is wrong", "Needs improvement")
+   </what_not_to_extract>
+   </lesson_distillation_guide>
 
    Note: Only include cross-domain general lessons. Domain-specific lessons go in domain_lessons.
-   **Can convert Insights friction points into actionable lessons learned.**
+   Can convert Insights friction points into actionable lessons learned.
 
 5. `domain_lessons` — Domain-classified lessons (JSON object), structure:
    {
@@ -306,13 +451,19 @@ Can infer core competencies from Insights big wins.
      "sales": [...]
    }
 
-   **Extraction Intensity Requirements**:
+   <extraction_requirements>
    - Distribute lessons to domains based on domain signals in the evidence
    - Each domain with clear signals should have corresponding entries
    - Total extraction should meet the "at least 10 info points per 1,000 messages" requirement
    - If a domain has no presence in user conversations, it can be an empty array
+   </extraction_requirements>
 
-   Classification criteria (examples):
+   <distillation_standard>
+   Same distillation standard as lessons: distill into "context/insight/guidance" structure, self-contained, one-sentence core insight.
+   Refer to the examples and methods in lesson_distillation_guide above.
+   </distillation_standard>
+
+   <classification_criteria>
    - product: About PRD writing, product design, feature design, information architecture, user flows, exception handling
    - growth: About user acquisition, SEO, marketing, conversion, retention, growth strategy
    - advertising: About ad campaigns, ad creative, ad optimization, ROI analysis
@@ -327,20 +478,21 @@ Can infer core competencies from Insights big wins.
    - Cross-domain general lessons stay in lessons (not in domain_lessons)
    - All high/medium confidence candidates should appear in some bucket
    - Insights friction points can also be classified by domain here
+   </classification_criteria>
 
 ## Key Constraints
 
 - Only infer from provided evidence, use "TBD" for uncertain items
 - Output in English
 - Do not fabricate information that doesn't exist in the evidence
-- **Extract lessons with high AND medium confidence (relaxed standard)**
+- Lessons must be semantically distilled (refer to lesson_distillation_guide above), not copied from raw conversation snippets
 - If the evidence contains a "USER SELF-DESCRIPTION" section, this has highest priority
 - If Insights data is available, prioritize its project areas for project descriptions
 - Work pattern categories should be role-appropriate, not raw internal labels
 - Role-specific section is optional, only add when there's sufficient evidence
 - Project names have been pre-processed; extract meaningful parts from any remaining path-like names
 - Output pure JSON, do not add markdown code block markers
-- **Must meet the minimum quantity requirements above — this is mandatory**"""
+- Must meet the minimum quantity requirements above — this is mandatory"""
 
 
 def build_user_prompt(evidence: EvidenceBundle) -> str:
