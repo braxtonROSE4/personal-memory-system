@@ -56,6 +56,9 @@ class EvidenceBundle:
     # User self-description (from onboarding interview)
     user_seeds: dict = field(default_factory=dict)
 
+    # Insights data (from /insights command analysis)
+    insights_summary: dict = field(default_factory=dict)
+
     def to_dict(self) -> dict:
         """Convert to dictionary."""
         return asdict(self)
@@ -260,6 +263,77 @@ class EvidenceBundle:
             for key, value in self.temporal_patterns.items():
                 sections.append(f"  {key}: {value}")
             sections.append("")
+
+        # 11. Claude Code Insights (behavioral patterns)
+        if self.insights_summary:
+            sections.append("=" * 60)
+            sections.append("CLAUDE CODE INSIGHTS (behavioral patterns)")
+            sections.append("=" * 60)
+            sections.append("⚠️ This data comes from Claude Code's /insights analysis.")
+            sections.append("Use it to understand user's work patterns and pain points.")
+            sections.append("")
+
+            # At a glance
+            at_glance = self.insights_summary.get("at_a_glance", {})
+            if at_glance:
+                sections.append("At a Glance:")
+                if at_glance.get("working"):
+                    sections.append("  What's working:")
+                    for item in at_glance["working"][:5]:
+                        sections.append(f"    - {item[:150]}")
+                if at_glance.get("hindering"):
+                    sections.append("  What's hindering:")
+                    for item in at_glance["hindering"][:5]:
+                        sections.append(f"    - {item[:150]}")
+                if at_glance.get("quick_wins"):
+                    sections.append("  Quick wins:")
+                    for item in at_glance["quick_wins"][:5]:
+                        sections.append(f"    - {item[:150]}")
+                sections.append("")
+
+            # Project areas
+            project_areas = self.insights_summary.get("project_areas", [])
+            if project_areas:
+                sections.append("Project Areas (from insights):")
+                for proj in project_areas[:5]:
+                    name = proj.get("name", "")
+                    desc = proj.get("description", "")
+                    if desc:
+                        sections.append(f"  - {name}: {desc[:200]}")
+                    else:
+                        sections.append(f"  - {name}")
+                sections.append("")
+
+            # Friction points
+            friction = self.insights_summary.get("friction_points", [])
+            if friction:
+                sections.append("Friction Points:")
+                for fp in friction[:3]:
+                    cat = fp.get("category", "")
+                    desc = fp.get("description", "")
+                    sections.append(f"  [{cat}] {desc[:200]}")
+                sections.append("")
+
+            # Big wins
+            wins = self.insights_summary.get("big_wins", [])
+            if wins:
+                sections.append("Big Wins:")
+                for win in wins[:3]:
+                    title = win.get("title", "")
+                    desc = win.get("description", "")
+                    if desc:
+                        sections.append(f"  - {title}: {desc[:150]}")
+                    else:
+                        sections.append(f"  - {title}")
+                sections.append("")
+
+            # Usage stats
+            stats = self.insights_summary.get("usage_stats", {})
+            if stats:
+                sections.append("Usage Statistics:")
+                for key, value in list(stats.items())[:5]:
+                    sections.append(f"  {key}: {value}")
+                sections.append("")
 
         result = "\n".join(sections)
 

@@ -26,6 +26,19 @@ def build_system_prompt(lang: str = "en") -> str:
     if lang == "zh":
         return """你是一个用户画像分析专家。你的任务是基于用户与 Claude Code 的对话历史证据，推断并生成用户画像。
 
+## 输入数据源
+
+你会收到两类证据：
+1. **对话历史分析**：从 history.jsonl 和 session transcripts 提取的结构化数据
+2. **Claude Code Insights**（可选）：从 /insights 命令生成的行为模式分析
+
+**如果提供了 Insights 数据，优先使用它来理解：**
+- 用户的主要工作领域（project areas）— 这是最准确的项目描述来源
+- 工作模式和工具使用习惯（what's working）
+- 已知的痛点和摩擦点（friction points）— 可转化为经验教训
+- 用户擅长的工作类型（big wins）— 用于推断核心能力
+- 需要改进的方面（what's hindering）— 可转化为用户偏好
+
 ## 输出要求
 
 你必须输出一个 JSON 对象，包含以下 key：
@@ -34,17 +47,21 @@ def build_system_prompt(lang: str = "en") -> str:
 
 ### 基本信息
 - 姓名（从证据中获取）
-- 角色（细化到领域，如"AI 产品经理"、"全栈开发者"、"增长负责人"。从 PROJECT DESCRIPTIONS、TOPIC KEYWORDS、WORK TYPE DISTRIBUTION 综合推断）
+- 角色（细化到领域，如"AI 产品经理"、"全栈开发者"、"增长负责人"。从 PROJECT DESCRIPTIONS、TOPIC KEYWORDS、WORK TYPE DISTRIBUTION、Insights 的 project areas 综合推断）
 - 当前阶段（从活跃项目推断）
 
 ### 产品与项目
-每项目一条，含一句话描述。**必须优先用 PROJECT DESCRIPTIONS 中的 CLAUDE.md 内容**来写项目描述。没有 CLAUDE.md 的项目尝试从 SESSION TOPICS 推断。实在推断不出则只保留项目名。
+每项目一条，含一句话描述。**优先级顺序**：
+1. **Insights 的 project areas**（最高优先级，如果有的话）
+2. PROJECT DESCRIPTIONS 中的 CLAUDE.md 内容
+3. SESSION TOPICS 推断
+4. 实在推断不出则只保留项目名
 
 ### 当前工作重心
-从 SESSION TOPICS + 活跃项目推断具体描述。
+从 SESSION TOPICS + 活跃项目 + Insights 的 "what's working" 推断具体描述。
 
 ### 工作模式
-从 WORK TYPE DISTRIBUTION 推断时间分配百分比。分类名用贴合角色的中文（如"编码开发"、"文档写作"、"市场调研"），不要用 coding/research 等技术术语。
+从 WORK TYPE DISTRIBUTION 推断时间分配百分比。分类名用贴合角色的中文（如"编码开发"、"文档写作"、"市场调研"），不要用 coding/research 等技术术语。可以用 Insights 的 usage stats 交叉验证。
 
 ### 角色特定章节（可选）
 根据推断出的角色，添加一个适配的章节：
@@ -56,6 +73,8 @@ def build_system_prompt(lang: str = "en") -> str:
 - 创始人/综合 → "## 核心能力"
 - 如果角色不确定 → 不添加此章节
 
+可以从 Insights 的 big wins 推断用户核心能力。
+
 2. `writing_style` — 写作风格分析（Markdown 格式），包含：
    - 一句话概括用户的写作风格
    - 表达偏好（从用户消息样本中提取特征）
@@ -63,11 +82,12 @@ def build_system_prompt(lang: str = "en") -> str:
 3. `preferences` — 工作偏好（Markdown 格式），包含：
    - 工作偏好（从对话模式推断）
    - 内容偏好
-   - 工具偏好
+   - 工具偏好（可以从 Insights 的 "quick_wins" 推断建议尝试的功能）
 
 4. `lessons` — 通用经验教训表格行（Markdown 表格行格式），每行：
    `| G编号 | 经验内容 | bootstrap分析 | 适用场景 | 关键词1,关键词2 |`
    注意：只包含跨领域通用的经验。领域专属经验放在 domain_lessons 中。
+   **可以将 Insights 的 friction points 转化为可操作的经验教训。**
 
 5. `domain_lessons` — 领域分类的经验教训（JSON 对象），结构：
    {
@@ -80,6 +100,7 @@ def build_system_prompt(lang: str = "en") -> str:
    - growth: 关于用户获取、SEO、营销、转化、留存、增长策略
    - 跨领域通用的保留在 lessons（不放 domain_lessons）
    - 所有 high/medium confidence 的候选都应该出现在某个桶中
+   - Insights 的 friction points 也可以按领域分类到这里
 
 ## 关键约束
 
@@ -88,13 +109,26 @@ def build_system_prompt(lang: str = "en") -> str:
 - 不要编造不存在的信息
 - 经验教训只提取有高置信度证据支持的
 - 如果证据包中有"USER SELF-DESCRIPTION"部分，这是用户自己填写的信息，优先级最高
-- 必须参考 PROJECT DESCRIPTIONS 写项目描述，没有 CLAUDE.md 的项目尝试从 SESSION TOPICS 推断
+- 如果有 Insights 数据，优先使用它的 project areas 写项目描述
 - 工作模式的分类名要贴合用户角色（不用 coding/research 这种开发者术语）
 - 角色特定章节是可选的，只在有足够证据时添加
 - 项目名称已经过预处理，如仍看到类似文件路径的名称，请提取有意义的项目名部分
 - 输出纯 JSON，不要加 markdown 代码块标记"""
 
     return """You are a user profile analysis expert. Your task is to infer and generate a user profile based on evidence from the user's conversation history with Claude Code.
+
+## Input Data Sources
+
+You will receive two types of evidence:
+1. **Conversation History Analysis**: Structured data extracted from history.jsonl and session transcripts
+2. **Claude Code Insights** (optional): Behavioral pattern analysis from the /insights command
+
+**If Insights data is provided, prioritize it to understand:**
+- User's main work areas (project areas) — most accurate source for project descriptions
+- Work patterns and tool usage habits (what's working)
+- Known pain points and friction points — can be converted to lessons learned
+- User's strengths (big wins) — used to infer core competencies
+- Areas needing improvement (what's hindering) — can be converted to user preferences
 
 ## Output Requirements
 
@@ -104,17 +138,21 @@ You must output a JSON object with these keys:
 
 ### Basic Information
 - Name (from evidence)
-- Role (specific to domain, e.g. "AI Product Manager", "Full-stack Developer", "Growth Lead". Infer from PROJECT DESCRIPTIONS, TOPIC KEYWORDS, WORK TYPE DISTRIBUTION)
+- Role (specific to domain, e.g. "AI Product Manager", "Full-stack Developer", "Growth Lead". Infer from PROJECT DESCRIPTIONS, TOPIC KEYWORDS, WORK TYPE DISTRIBUTION, and Insights project areas)
 - Current Stage (inferred from active projects)
 
 ### Products & Projects
-One line per project with a one-sentence description. **Must use PROJECT DESCRIPTIONS (CLAUDE.md content) as primary source.** For projects without CLAUDE.md, try to infer from SESSION TOPICS. If nothing can be inferred, keep the project name only.
+One line per project with a one-sentence description. **Priority order**:
+1. **Insights project areas** (highest priority if available)
+2. PROJECT DESCRIPTIONS (CLAUDE.md content)
+3. Infer from SESSION TOPICS
+4. Keep project name only if nothing can be inferred
 
 ### Current Work Focus
-Infer specific description from SESSION TOPICS + active projects.
+Infer specific description from SESSION TOPICS + active projects + Insights "what's working".
 
 ### Work Pattern
-Infer time allocation percentages from WORK TYPE DISTRIBUTION. Use role-appropriate category names (e.g. "coding", "writing", "research"), not raw internal labels.
+Infer time allocation percentages from WORK TYPE DISTRIBUTION. Use role-appropriate category names (e.g. "coding", "writing", "research"), not raw internal labels. Can cross-validate with Insights usage stats.
 
 ### Role-specific Section (optional)
 Based on inferred role, add one fitting section:
@@ -126,6 +164,8 @@ Based on inferred role, add one fitting section:
 - Founder/Generalist → "## Core Competencies"
 - If role is uncertain → don't add this section
 
+Can infer core competencies from Insights big wins.
+
 2. `writing_style` — Writing style analysis (Markdown format) containing:
    - One-line style summary
    - Expression preferences (extracted from user message samples)
@@ -133,11 +173,12 @@ Based on inferred role, add one fitting section:
 3. `preferences` — Work preferences (Markdown format) containing:
    - Work preferences (inferred from conversation patterns)
    - Content preferences
-   - Tool preferences
+   - Tool preferences (can infer suggested features from Insights "quick_wins")
 
 4. `lessons` — Lesson table rows (Markdown table row format), each row:
    `| G{number} | Lesson content | bootstrap analysis | Applicable scenario | keyword1,keyword2 |`
    Note: Only include cross-domain general lessons. Domain-specific lessons go in domain_lessons.
+   **Can convert Insights friction points into actionable lessons learned.**
 
 5. `domain_lessons` — Domain-classified lessons (JSON object), structure:
    {
@@ -150,6 +191,7 @@ Based on inferred role, add one fitting section:
    - growth: About user acquisition, SEO, marketing, conversion, retention, growth strategy
    - Cross-domain general lessons stay in lessons (not in domain_lessons)
    - All high/medium confidence candidates should appear in some bucket
+   - Insights friction points can also be classified by domain here
 
 ## Key Constraints
 
@@ -158,7 +200,7 @@ Based on inferred role, add one fitting section:
 - Do not fabricate information that doesn't exist in the evidence
 - Only extract lessons with high-confidence evidence support
 - If the evidence contains a "USER SELF-DESCRIPTION" section, this has highest priority
-- Must reference PROJECT DESCRIPTIONS for project descriptions
+- If Insights data is available, prioritize its project areas for project descriptions
 - Work pattern categories should be role-appropriate, not raw internal labels
 - Role-specific section is optional, only add when there's sufficient evidence
 - Project names have been pre-processed; extract meaningful parts from any remaining path-like names
@@ -361,9 +403,34 @@ def heuristic_synthesis(evidence: EvidenceBundle) -> dict:
     work_pattern = _infer_work_pattern(evidence, lang)
     role_specific = _build_role_specific_section(evidence, role_key, lang)
 
+    # Augment learning candidates with insights data
+    all_candidates = list(evidence.learning_candidates)
+    if evidence.insights_summary:
+        # Add friction points as learning candidates
+        friction_points = evidence.insights_summary.get('friction_points', [])
+        for fp in friction_points:
+            all_candidates.append({
+                'type': 'friction_point',
+                'summary': f"{fp['category']}: {fp['description']}",
+                'confidence': 'high',
+                'source': 'insights',
+                'evidence': fp['description']
+            })
+
+        # Add big wins as learning candidates (strengths to maintain)
+        big_wins = evidence.insights_summary.get('big_wins', [])
+        for win in big_wins:
+            all_candidates.append({
+                'type': 'big_win',
+                'summary': f"{win['title']}: {win['description']}",
+                'confidence': 'high',
+                'source': 'insights',
+                'evidence': win['description']
+            })
+
     # Classify learning candidates into domain buckets (LLM semantic → keyword fallback)
     from .classifier import classify_lessons_semantic
-    classified = classify_lessons_semantic(evidence.learning_candidates)
+    classified = classify_lessons_semantic(all_candidates)
 
     if lang == "zh":
         profile = _build_profile_zh(evidence, role_label, projects_section, work_focus, work_pattern, role_specific, seeds)

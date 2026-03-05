@@ -312,34 +312,16 @@ class TranscriptSampler:
 
         sessions_total = len(all_sessions)
 
-        # Sampling strategy: top 30 by size + random 20 for coverage
+        # Sampling strategy: simple and effective
+        # Sort by size (larger sessions tend to have more content)
         all_sessions.sort(key=lambda x: x[1], reverse=True)
 
-        selected = []
-        seen_projects = set()
+        # Take enough sessions to account for filtering (~15% will be filtered out)
+        # So to get max_sessions valid sessions, we need to try ~1.2x that many
+        target_to_try = int(self.max_sessions * 1.2)
+        selected = [path for path, size in all_sessions[:target_to_try]]
 
-        # Top 30 largest
-        for path, size in all_sessions[:30]:
-            selected.append(path)
-            project_key = str(path.parent.name)
-            seen_projects.add(project_key)
-
-        # Per-project random sampling for coverage
-        import random
-        random.seed(42)  # Reproducible sampling
-        project_files = {}
-        for path, size in all_sessions[30:]:
-            project_key = str(path.parent.name)
-            if project_key not in project_files:
-                project_files[project_key] = []
-            project_files[project_key].append(path)
-
-        for project_key, files in project_files.items():
-            sample = random.sample(files, min(5, len(files)))
-            selected.extend(sample)
-
-        # Limit total
-        selected = selected[:self.max_sessions]
+        print(f"    Attempting to parse {len(selected)} sessions to get {self.max_sessions} valid ones...", file=sys.stderr)
 
         # Parse selected sessions
         all_user_messages = []
@@ -347,8 +329,13 @@ class TranscriptSampler:
         session_topics = []
         total_length = 0
         msg_count = 0
+        valid_sessions = 0
 
         for session_path in selected:
+            # Stop if we've reached max_sessions valid sessions
+            if valid_sessions >= self.max_sessions:
+                break
+
             messages = self._parse_session(session_path)
             if len(messages) < 5:  # Skip <5 turn micro-sessions
                 continue
@@ -357,6 +344,8 @@ class TranscriptSampler:
             user_msgs = [m for m in messages if m["role"] == "user" and m["content"].strip()]
             if not user_msgs:
                 continue
+
+            valid_sessions += 1
 
             # Extract session topic: first user message + first assistant text
             first_user = user_msgs[0]["content"].strip()[:200]
@@ -397,7 +386,7 @@ class TranscriptSampler:
         return {
             "user_message_samples": unique_samples[:30],
             "avg_message_length": avg_len,
-            "sessions_sampled": len(selected),
+            "sessions_sampled": valid_sessions,
             "sessions_total": sessions_total,
             "sampled_messages": all_messages_for_analysis,
             "session_topics": session_topics,
@@ -570,9 +559,9 @@ class LearningExtractor:
                 seen.add(key)
                 unique.append(c)
 
-        # Keep only high/medium confidence, limit total
+        # Keep only high/medium confidence, increased limit to 100
         filtered = [c for c in unique if c.get("confidence") in ("high", "medium")]
-        return filtered[:30]
+        return filtered[:100]  # Increased from 30 to 100
 
     def _detect_corrections(self, messages: list[dict]) -> list[dict]:
         results = []
@@ -598,7 +587,7 @@ class LearningExtractor:
                             "evidence": f"{content[:80]} → {next_asst[:80]}",
                         })
                         break
-            if len(results) >= 3:
+            if len(results) >= 10:  # Increased from 3 to 10
                 break
         return results
 
@@ -624,7 +613,7 @@ class LearningExtractor:
                         "evidence": context,
                     })
                     break
-            if len(results) >= 5:
+            if len(results) >= 10:  # Increased from 5 to 10
                 break
         return results
 
@@ -1188,5 +1177,22 @@ def run_extraction(
     bundle.tech_stack = tool_data["tech_stack"]
     bundle.work_type_signals = tool_data["work_type_signals"]
     print(f"    Tech stack: {', '.join(bundle.tech_stack[:5]) or 'none detected'}")
+
+    # 8. Load Claude Code insights (optional)
+    print("  [8/8] Loading Claude Code insights...")
+    try:
+        from .insights_parser import get_insights_summary
+        insights = get_insights_summary(claude_dir)
+        if insights:
+            bundle.insights_summary = insights
+            project_count = len(insights.get('project_areas', []))
+            friction_count = len(insights.get('friction_points', []))
+            print(f"    ✓ Loaded insights: {project_count} project areas, "
+                  f"{friction_count} friction points")
+        else:
+            print("    ℹ No recent insights data found (run /insights to generate)")
+    except Exception as e:
+        print(f"    ⚠ Failed to load insights: {e}", file=sys.stderr)
+        # Continue execution, don't block bootstrap
 
     return bundle

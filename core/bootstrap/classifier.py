@@ -138,24 +138,36 @@ Examples of GOOD lessons:
 - "PRD 写不顺时，问题通常不在'写'而在上游的'想'。解法：先跑预思考再动笔"
 - "框架型产品的核心设计决策是选对分类维度，用'换维度后信息是否重组'来测试"
 - "做竞品分析前必须先调研竞品的实际集成能力，不能凭直觉假设竞品做不到"
+- "在规划阶段过早打断会导致工作未完成，应该让 Agent 完成规划或明确要求立即实施"
+- "网络配置问题会反复阻碍 git 操作，应在操作前检查代理设置和 HTTP 版本兼容性"
 
-Examples of WORTHLESS signals to DISCARD:
-- "User requested retry 9 times" — no actionable insight
-- "User corrected: 这块不对" — just a complaint, no lesson extracted
-- "This session is being continued from a previous conversation" — system noise
-- "Framework: **创建规则：**" — just a heading, the actual content is missing
+## What to KEEP vs DISCARD
+
+**KEEP and distill:**
+- Correction sequences that reveal a pattern (e.g., "模块划分要做顶层抽象")
+- Framework creation signals (design principles, rules, patterns)
+- Friction points from insights (workflow blockers, pain points) → convert to lessons about what to avoid/improve
+- Big wins from insights (successful patterns, strengths) → convert to lessons about what to maintain/replicate
+- Explicit lessons stated by the user
+- Retry patterns IF they reveal a systemic issue (e.g., "多次重试因初始指令不够具体")
+
+**DISCARD:**
+- Pure system noise: "This session is being continued from a previous conversation"
+- Vague complaints without context: "这块不对" (no explanation of what's wrong)
+- Headings without content: "Framework: **创建规则：**" (just a title)
+- Single retry without pattern: "User requested retry 2 times" (unless part of a larger pattern)
 
 ## Your task
 
 For each raw candidate below, decide:
-1. **DISCARD** if it has no actionable value (retries, vague complaints, system noise, headings without content)
-2. **DISTILL** if there's a real insight buried in it — rewrite it as a concise, actionable lesson
+1. **DISCARD** if it has no actionable value (pure noise, vague complaints, headings without content)
+2. **DISTILL** if there's a real insight — rewrite it as a concise, actionable lesson
 3. **CLASSIFY** into product / growth / general
 
 Domains:
 - **product**: PRD writing methodology, product design, feature design, information architecture, interaction design, module structure, error handling design
 - **growth**: User acquisition, SEO, marketing, conversion, retention, growth strategy, KOL, content marketing
-- **general**: Cross-domain practices — writing methodology, tool usage, collaboration, thinking frameworks
+- **general**: Cross-domain practices — writing methodology, tool usage, collaboration, thinking frameworks, workflow optimization
 
 ## Raw candidates
 
@@ -169,6 +181,7 @@ Each item: {{"index": 0, "domain": "product", "summary": "Distilled lesson text"
 - "summary" must be a DISTILLED, ACTIONABLE lesson (NOT the raw text)
 - "impact" is a brief note on why this lesson matters
 - Skip worthless candidates entirely (do not include them)
+- Be generous with friction_point type candidates - they come from behavioral analysis and are usually valuable
 
 Output ONLY the JSON array, nothing else."""
 
@@ -223,6 +236,7 @@ def _classify_with_llm(candidates: list[dict]) -> Optional[dict[str, list]]:
         parsed = _parse_llm_response(output)
         if parsed is None:
             print("    classifier: failed to parse LLM response, using keyword fallback", file=sys.stderr)
+            print(f"    classifier: output preview: {output[:200]}", file=sys.stderr)
             return None
 
         # Convert distilled lessons array to domain→candidates lists
@@ -232,6 +246,7 @@ def _classify_with_llm(candidates: list[dict]) -> Optional[dict[str, list]]:
         # parsed should be a list of {"index": N, "domain": "...", "summary": "...", "impact": "..."}
         if not isinstance(parsed, list):
             print("    classifier: unexpected response format, using keyword fallback", file=sys.stderr)
+            print(f"    classifier: parsed type: {type(parsed)}, content: {str(parsed)[:200]}", file=sys.stderr)
             return None
 
         for item in parsed:
