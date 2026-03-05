@@ -438,10 +438,39 @@ def main():
     print(f"\nInstall directory: {install_dir}")
     print("\nNext steps:")
     print(f"  1. cd {install_dir}/.claude/memory-server && npm install && npm run build")
-    print(f"  2. Edit {install_dir}/_me/profile.md to complete your profile")
-    print(f"  3. Edit {install_dir}/_me/writing-style.md to configure writing style")
-    print(f"  4. Restart Claude Code to activate the plugin")
-    print(f"  5. Run 'claude chat' in any project to test the global memory system")
+    print(f"  2. Restart Claude Code to activate the plugin")
+    print(f"  3. Bootstrap will run automatically to analyze your conversation history")
+    print()
+
+    # Phase 6: Auto-run bootstrap
+    print("\n[Phase 6] Running bootstrap to analyze conversation history...")
+    print("This may take up to 30 minutes depending on your history size.")
+    print("You can safely interrupt (Ctrl+C) and run it later with:")
+    print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+    print()
+
+    try:
+        import subprocess
+        bootstrap_script = repo_root / "scripts" / "bootstrap.py"
+        result = subprocess.run(
+            [sys.executable, str(bootstrap_script), "--install-dir", str(install_dir), "--background"],
+            cwd=str(repo_root),
+            timeout=1800,  # 30 min timeout
+        )
+        if result.returncode == 0:
+            print("\n✅ Bootstrap completed successfully!")
+        else:
+            print(f"\n⚠️  Bootstrap exited with code {result.returncode}")
+            print(f"You can re-run it manually: cd {install_dir} && python3 -m scripts.bootstrap")
+    except subprocess.TimeoutExpired:
+        print("\n⚠️  Bootstrap timed out (30min). You can re-run it manually:")
+        print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+    except KeyboardInterrupt:
+        print("\n⚠️  Bootstrap interrupted. You can run it later:")
+        print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+    except Exception as e:
+        print(f"\n⚠️  Bootstrap failed: {e}")
+        print(f"You can run it manually: cd {install_dir} && python3 -m scripts.bootstrap")
 
 
 if __name__ == "__main__":
