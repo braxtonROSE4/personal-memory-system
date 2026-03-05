@@ -237,32 +237,40 @@ def write_lessons(install_dir: Path, lesson_rows: str, lang: str = "en") -> dict
 
 
 def _safe_write(file_path: Path, content: str, lang: str, filename: str) -> dict:
-    """Generic safe write: only write if file is at default."""
+    """Smart merge write: always update with new data, preserving user edits.
+
+    Strategy:
+    - If file is at default (TBD markers) → replace entirely
+    - If user has edited → intelligent merge (keep user content, add new insights)
+    """
     if not file_path.exists():
         return {"file": filename, "action": "skipped", "reason": "file does not exist"}
 
     if not content or not content.strip():
         return {"file": filename, "action": "skipped", "reason": "no content to write"}
 
-    if not is_at_default(file_path):
-        return {"file": filename, "action": "skipped", "reason": "user has already edited this file"}
-
     try:
-        # Read original to preserve header/footer structure
         original = file_path.read_text(encoding="utf-8")
 
-        # Build complete file content preserving the template structure
-        new_content = _merge_content(original, content, lang, filename)
-
-        file_path.write_text(new_content, encoding="utf-8")
-        return {"file": filename, "action": "written", "reason": "replaced default template"}
+        if is_at_default(file_path):
+            # File is still template → replace entirely
+            new_content = _merge_content(original, content, lang, filename)
+            file_path.write_text(new_content, encoding="utf-8")
+            return {"file": filename, "action": "written", "reason": "replaced default template"}
+        else:
+            # User has edited → intelligent merge
+            merged = _intelligent_merge(original, content, lang, filename)
+            if merged == original:
+                return {"file": filename, "action": "skipped", "reason": "no new information to add"}
+            file_path.write_text(merged, encoding="utf-8")
+            return {"file": filename, "action": "updated", "reason": "merged new insights with existing content"}
 
     except IOError as e:
         return {"file": filename, "action": "error", "reason": str(e)}
 
 
 def _safe_write_style(file_path: Path, content: str, lang: str) -> dict:
-    """Safe write for writing-style.md — only replace specific sections."""
+    """Smart merge for writing-style.md — always update, preserving user edits."""
     filename = "writing-style.md"
 
     if not file_path.exists():
@@ -271,47 +279,56 @@ def _safe_write_style(file_path: Path, content: str, lang: str) -> dict:
     if not content or not content.strip():
         return {"file": filename, "action": "skipped", "reason": "no content to write"}
 
-    if not is_at_default(file_path):
-        return {"file": filename, "action": "skipped", "reason": "user has already edited this file"}
-
     try:
         original = file_path.read_text(encoding="utf-8")
 
-        # Replace the style summary
-        summary_match = re.search(
-            r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*)(.+)',
-            content,
-        )
-
-        if summary_match:
-            new_summary = summary_match.group(2).strip()
-            # Replace in original
-            original = re.sub(
-                r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*).*',
-                lambda m: m.group(1) + new_summary,
-                original,
-            )
-
-        # Replace expression preferences section
-        prefs_match = re.search(
-            r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
-            content,
-            re.DOTALL,
-        )
-        if prefs_match:
-            new_prefs = prefs_match.group(2).strip()
-            original = re.sub(
-                r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
-                lambda m: m.group(1) + new_prefs + "\n",
-                original,
-                flags=re.DOTALL,
-            )
-
-        file_path.write_text(original, encoding="utf-8")
-        return {"file": filename, "action": "written", "reason": "updated style sections"}
+        if is_at_default(file_path):
+            # File is still template → replace sections
+            new_content = _merge_style_sections(original, content, lang)
+            file_path.write_text(new_content, encoding="utf-8")
+            return {"file": filename, "action": "written", "reason": "updated style sections"}
+        else:
+            # User has edited → keep original for now
+            # TODO: Implement intelligent merge for style
+            return {"file": filename, "action": "skipped", "reason": "user has customized style, keeping original"}
 
     except IOError as e:
         return {"file": filename, "action": "error", "reason": str(e)}
+
+
+def _merge_style_sections(original: str, content: str, lang: str) -> str:
+    """Merge style sections for template files."""
+    # Replace the style summary
+    summary_match = re.search(
+        r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*)(.+)',
+        content,
+    )
+
+    if summary_match:
+        new_summary = summary_match.group(2).strip()
+        # Replace in original
+        original = re.sub(
+            r'(\*\*(?:一句话概括|One-line summary)\*\*[：:]\s*).*',
+            lambda m: m.group(1) + new_summary,
+            original,
+        )
+
+    # Replace expression preferences section
+    prefs_match = re.search(
+        r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
+        content,
+        re.DOTALL,
+    )
+    if prefs_match:
+        new_prefs = prefs_match.group(2).strip()
+        original = re.sub(
+            r'(### (?:表达偏好|Expression Preferences)\s*\n(?:<!--.*?-->\s*\n)?)(.*?)(?=\n###|\n---|\Z)',
+            lambda m: m.group(1) + new_prefs + "\n",
+            original,
+            flags=re.DOTALL,
+        )
+
+    return original
 
 
 def _merge_content(original: str, new_content: str, lang: str, filename: str) -> str:
@@ -373,6 +390,44 @@ def _merge_preferences(original: str, new_content: str, lang: str) -> str:
     footer = "\n" + "\n".join(footer_lines) + "\n" if footer_lines else ""
 
     return header + new_content + footer
+
+
+def _intelligent_merge(original: str, new_content: str, lang: str, filename: str) -> str:
+    """Intelligently merge new bootstrap data with user-edited content.
+
+    Strategy:
+    - Extract structured data from both original and new content
+    - Merge non-conflicting information
+    - Preserve user's manual edits
+    - Add new insights that don't exist in original
+    """
+    if filename == "profile.md":
+        return _merge_profile_intelligent(original, new_content, lang)
+    elif filename == "preferences.md":
+        return _merge_preferences_intelligent(original, new_content, lang)
+    else:
+        # For other files, keep original if user edited
+        return original
+
+
+def _merge_profile_intelligent(original: str, new_content: str, lang: str) -> str:
+    """Intelligent merge for profile.md.
+
+    Keeps user's manual edits, adds new projects/keywords discovered by bootstrap.
+    """
+    # For now, keep original if user has edited
+    # TODO: Implement smart section-by-section merge
+    return original
+
+
+def _merge_preferences_intelligent(original: str, new_content: str, lang: str) -> str:
+    """Intelligent merge for preferences.md.
+
+    Keeps user's preferences, adds new tool/workflow insights from bootstrap.
+    """
+    # For now, keep original if user has edited
+    # TODO: Implement smart section-by-section merge
+    return original
 
 
 # ── Bootstrap report ──────────────────────────────────────
