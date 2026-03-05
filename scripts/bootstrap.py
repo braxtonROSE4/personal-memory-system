@@ -120,8 +120,8 @@ def main():
     parser.add_argument(
         "--max-sessions",
         type=int,
-        default=300,
-        help="Maximum sessions to sample (default: 300)",
+        default=None,
+        help="Maximum sessions to sample (default: None = analyze all sessions)",
     )
     parser.add_argument(
         "--background",
@@ -177,7 +177,7 @@ def main():
         # ── Phase 1: Data Extraction ──────────────────────────
         print("[Phase 1] Extracting data from conversation history...")
         print(f"  Claude directory: {claude_dir}")
-        print(f"  Max sessions: {args.max_sessions}")
+        print(f"  Max sessions: {args.max_sessions if args.max_sessions is not None else 'ALL (no limit)'}")
         print()
 
         evidence = run_extraction(

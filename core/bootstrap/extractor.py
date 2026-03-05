@@ -278,10 +278,10 @@ class HistoryExtractor:
 class TranscriptSampler:
     """Sample session JSONL files for deep analysis."""
 
-    def __init__(self, claude_dir: Path, max_sessions: int = 50):
+    def __init__(self, claude_dir: Path, max_sessions: int = None):
         self.claude_dir = claude_dir
         self.projects_dir = claude_dir / "projects"
-        self.max_sessions = max_sessions
+        self.max_sessions = max_sessions  # None = no limit, analyze all sessions
 
     def sample(self) -> dict:
         """Sample session transcripts and extract representative messages.
@@ -312,18 +312,29 @@ class TranscriptSampler:
 
         sessions_total = len(all_sessions)
 
-        # Sampling strategy: simple and effective
+        # Sampling strategy: analyze all sessions if max_sessions is None
         # Sort by size (larger sessions tend to have more content)
         all_sessions.sort(key=lambda x: x[1], reverse=True)
 
-        # Take enough sessions to account for filtering (~15% will be filtered out)
-        # So to get max_sessions valid sessions, we need to try ~1.2x that many
-        target_to_try = int(self.max_sessions * 1.2)
-        selected = [path for path, size in all_sessions[:target_to_try]]
+        # Select sessions to process
+        if self.max_sessions is None:
+            # No limit - process all sessions
+            selected = [path for path, size in all_sessions]
+            print(f"    Processing ALL {len(selected)} sessions (no sampling limit)...", file=sys.stderr)
+        else:
+            # Take enough sessions to account for filtering (~15% will be filtered out)
+            # So to get max_sessions valid sessions, we need to try ~1.2x that many
+            target_to_try = int(self.max_sessions * 1.2)
+            selected = [path for path, size in all_sessions[:target_to_try]]
+            print(f"    Attempting to parse {len(selected)} sessions to get {self.max_sessions} valid ones...", file=sys.stderr)
 
-        print(f"    Attempting to parse {len(selected)} sessions to get {self.max_sessions} valid ones...", file=sys.stderr)
+        # Parse selected sessions in parallel using threads (faster for I/O-bound tasks)
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        import multiprocessing
 
-        # Parse selected sessions
+        max_workers = min(multiprocessing.cpu_count() * 2, len(selected))  # 2x CPU for I/O-bound
+        print(f"    Using {max_workers} parallel workers...", file=sys.stderr)
+
         all_user_messages = []
         all_messages_for_analysis = []
         session_topics = []
@@ -331,43 +342,58 @@ class TranscriptSampler:
         msg_count = 0
         valid_sessions = 0
 
-        for session_path in selected:
-            # Stop if we've reached max_sessions valid sessions
-            if valid_sessions >= self.max_sessions:
-                break
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            # Submit all parsing jobs
+            future_to_path = {
+                executor.submit(self._parse_session, session_path): session_path
+                for session_path in selected
+            }
 
-            messages = self._parse_session(session_path)
-            if len(messages) < 5:  # Skip <5 turn micro-sessions
-                continue
+            # Process results as they complete
+            for future in as_completed(future_to_path):
+                session_path = future_to_path[future]
 
-            # Collect user messages
-            user_msgs = [m for m in messages if m["role"] == "user" and m["content"].strip()]
-            if not user_msgs:
-                continue
-
-            valid_sessions += 1
-
-            # Extract session topic: first user message + first assistant text
-            first_user = user_msgs[0]["content"].strip()[:200]
-            first_asst = ""
-            for m in messages:
-                if m["role"] == "assistant" and m["content"].strip():
-                    first_asst = m["content"].strip()[:200]
+                # Check if we've reached the limit (only if max_sessions is set)
+                if self.max_sessions is not None and valid_sessions >= self.max_sessions:
                     break
-            session_topics.append({
-                "user_intent": first_user,
-                "assistant_summary": first_asst,
-            })
 
-            # First 3 + last 3 user messages (intent + conclusion)
-            samples = user_msgs[:3] + user_msgs[-3:]
-            for m in samples:
-                text = m["content"].strip()
-                if len(text) > 300:
-                    text = text[:300] + "..."
-                all_user_messages.append(text)
-                total_length += len(m["content"])
-                msg_count += 1
+                try:
+                    messages = future.result()
+                except Exception as e:
+                    print(f"    Warning: Failed to parse {session_path}: {e}", file=sys.stderr)
+                    continue
+
+                if len(messages) < 5:  # Skip <5 turn micro-sessions
+                    continue
+
+                # Collect user messages
+                user_msgs = [m for m in messages if m["role"] == "user" and m["content"].strip()]
+                if not user_msgs:
+                    continue
+
+                valid_sessions += 1
+
+                # Extract session topic: first user message + first assistant text
+                first_user = user_msgs[0]["content"].strip()[:200]
+                first_asst = ""
+                for m in messages:
+                    if m["role"] == "assistant" and m["content"].strip():
+                        first_asst = m["content"].strip()[:200]
+                        break
+                session_topics.append({
+                    "user_intent": first_user,
+                    "assistant_summary": first_asst,
+                })
+
+                # First 3 + last 3 user messages (intent + conclusion)
+                samples = user_msgs[:3] + user_msgs[-3:]
+                for m in samples:
+                    text = m["content"].strip()
+                    if len(text) > 300:
+                        text = text[:300] + "..."
+                    all_user_messages.append(text)
+                    total_length += len(m["content"])
+                    msg_count += 1
 
             # Keep full messages for learning extraction
             all_messages_for_analysis.append(messages)
@@ -1084,14 +1110,14 @@ def detect_active_projects(claude_dir: Path, days: int = 14, name_mapping: dict[
 def run_extraction(
     claude_dir: Optional[Path] = None,
     install_dir: Optional[Path] = None,
-    max_sessions: int = 50,
+    max_sessions: Optional[int] = None,
 ) -> EvidenceBundle:
     """Run all Phase 1 extractors and return an EvidenceBundle.
 
     Args:
         claude_dir: Path to ~/.claude (default: ~/.claude)
         install_dir: Path to PMS install directory (for user_name from config.json)
-        max_sessions: Max sessions to sample
+        max_sessions: Max sessions to sample (None = analyze all sessions)
 
     Returns:
         Populated EvidenceBundle
