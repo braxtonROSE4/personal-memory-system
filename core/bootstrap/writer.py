@@ -395,39 +395,106 @@ def _merge_preferences(original: str, new_content: str, lang: str) -> str:
 def _intelligent_merge(original: str, new_content: str, lang: str, filename: str) -> str:
     """Intelligently merge new bootstrap data with user-edited content.
 
-    Strategy:
-    - Extract structured data from both original and new content
-    - Merge non-conflicting information
+    Uses LLM to understand both contents and merge intelligently:
     - Preserve user's manual edits
-    - Add new insights that don't exist in original
+    - Add new insights discovered by bootstrap
+    - Avoid duplicating information
     """
     if filename == "profile.md":
-        return _merge_profile_intelligent(original, new_content, lang)
+        return _merge_with_llm(original, new_content, "profile", lang)
     elif filename == "preferences.md":
-        return _merge_preferences_intelligent(original, new_content, lang)
+        return _merge_with_llm(original, new_content, "preferences", lang)
     else:
         # For other files, keep original if user edited
         return original
 
 
-def _merge_profile_intelligent(original: str, new_content: str, lang: str) -> str:
-    """Intelligent merge for profile.md.
+def _merge_with_llm(original: str, new_content: str, content_type: str, lang: str) -> str:
+    """Use LLM to merge original and new content intelligently.
 
-    Keeps user's manual edits, adds new projects/keywords discovered by bootstrap.
+    Args:
+        original: User's existing content (已编辑过的)
+        new_content: Bootstrap generated content (新分析的)
+        content_type: "profile" or "preferences"
+        lang: "zh" or "en"
+
+    Returns:
+        Merged content
     """
-    # For now, keep original if user has edited
-    # TODO: Implement smart section-by-section merge
-    return original
+    import subprocess
+    import os
 
+    if lang == "zh":
+        system_prompt = f"""你是一个内容合并专家。你的任务是将用户手动编辑的 {content_type}.md 和 bootstrap 新分析的内容智能合并。
 
-def _merge_preferences_intelligent(original: str, new_content: str, lang: str) -> str:
-    """Intelligent merge for preferences.md.
+<merge_rules>
+1. **保留用户的所有手动编辑**：用户写的内容优先级最高，不能删除或修改
+2. **补充新发现的信息**：bootstrap 分析出的新项目、新关键词、新习惯等，如果用户文件中没有，就添加进去
+3. **避免重复**：如果信息已经在用户文件中，不要重复添加
+4. **保持结构一致**：使用用户文件的格式和结构
+5. **标注来源**：新添加的内容用 `<!-- bootstrap 补充 -->` 注释标注
+</merge_rules>
 
-    Keeps user's preferences, adds new tool/workflow insights from bootstrap.
-    """
-    # For now, keep original if user has edited
-    # TODO: Implement smart section-by-section merge
-    return original
+<output_format>
+直接输出合并后的完整 markdown 内容，不要加任何解释或代码块标记。
+</output_format>"""
+    else:
+        system_prompt = f"""You are a content merging expert. Your task is to intelligently merge the user's manually edited {content_type}.md with newly analyzed bootstrap content.
+
+<merge_rules>
+1. **Preserve all user edits**: User's content has highest priority, never delete or modify
+2. **Add new discoveries**: New projects, keywords, habits discovered by bootstrap - add them if not already present
+3. **Avoid duplication**: If information already exists in user's file, don't add it again
+4. **Maintain structure**: Use the format and structure from user's file
+5. **Mark additions**: Tag new content with `<!-- bootstrap addition -->` comment
+</merge_rules>
+
+<output_format>
+Output the complete merged markdown content directly, without any explanation or code block markers.
+</output_format>"""
+
+    user_prompt = f"""<existing_content>
+{original}
+</existing_content>
+
+<new_bootstrap_content>
+{new_content}
+</new_bootstrap_content>
+
+请合并这两份内容。"""
+
+    full_prompt = f"""<system>
+{system_prompt}
+</system>
+
+{user_prompt}"""
+
+    try:
+        # Unset CLAUDECODE to allow invocation from within a Claude Code session
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        result = subprocess.run(
+            ["claude", "-p", full_prompt],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+        if result.returncode != 0:
+            print(f"    ⚠️  LLM merge failed, keeping original content")
+            return original
+
+        merged = result.stdout.strip()
+        if not merged:
+            print(f"    ⚠️  LLM returned empty, keeping original content")
+            return original
+
+        return merged
+
+    except Exception as e:
+        print(f"    ⚠️  LLM merge error: {e}, keeping original content")
+        return original
 
 
 # ── Bootstrap report ──────────────────────────────────────
