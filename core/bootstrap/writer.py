@@ -87,7 +87,7 @@ def write_domain_lessons(
     Args:
         install_dir: PMS install directory.
         domain: Domain key ("product" or "growth").
-        lessons: List of learning candidate dicts.
+        lessons: List of lesson dicts (already classified by Phase 2).
         lang: Language (zh/en).
 
     Returns:
@@ -128,7 +128,7 @@ def write_domain_lessons(
         for lesson in filtered:
             summary = lesson.get("summary", "").replace("|", "\\|")[:120]
             source = "bootstrap分析"
-            impact = lesson.get("type", "unknown").replace("|", "\\|")
+            impact = lesson.get("impact", "").replace("|", "\\|")[:80]
             new_rows.append(f"| {prefix}{current_id} | {summary} | {source} | {impact} |")
             current_id += 1
 
@@ -188,8 +188,12 @@ def write_domain_lessons(
         return {"file": display_path, "action": "error", "reason": str(e)}
 
 
-def write_lessons(install_dir: Path, lesson_rows: str, lang: str = "en") -> dict:
+def write_lessons(install_dir: Path, lesson_list: list[dict] | str, lang: str = "en") -> dict:
     """Append lesson rows to lessons.md if still at default.
+
+    Args:
+        lesson_list: List of lesson dicts or string (legacy format)
+        lang: Language
 
     Unlike other files, we don't replace the entire content.
     We insert rows into the existing table structure.
@@ -198,6 +202,23 @@ def write_lessons(install_dir: Path, lesson_rows: str, lang: str = "en") -> dict
 
     if not file_path.exists():
         return {"file": "lessons.md", "action": "skipped", "reason": "file does not exist"}
+
+    # Handle both new format (list[dict]) and old format (string)
+    if isinstance(lesson_list, str):
+        lesson_rows = lesson_list
+    elif isinstance(lesson_list, list):
+        # Convert list[dict] to table rows
+        source_label = "bootstrap分析" if lang == "zh" else "bootstrap analysis"
+        rows = []
+        for i, lesson in enumerate(lesson_list, 1):
+            summary = lesson.get("summary", "").replace("|", "\\|")[:120]
+            scenario = lesson.get("scenario", "通用" if lang == "zh" else "general").replace("|", "\\|")
+            impact = lesson.get("impact", "").replace("|", "\\|")
+            keywords = lesson.get("keywords", "").replace("|", "\\|")
+            rows.append(f"| G{i} | {summary} | {source_label} | {impact} | {keywords} |")
+        lesson_rows = "\n".join(rows)
+    else:
+        return {"file": "lessons.md", "action": "skipped", "reason": "invalid lesson format"}
 
     if not lesson_rows or not lesson_rows.strip():
         return {"file": "lessons.md", "action": "skipped", "reason": "no lessons to write"}

@@ -169,9 +169,9 @@ def main():
 
     try:
         # ── Phase 1: Data Extraction ──────────────────────────
-        print("[Phase 1] Extracting data from conversation history...")
-        print(f"  Claude directory: {claude_dir}")
-        print(f"  Mode: Analyze all sessions (30min timeout)")
+        print("[Phase 1] 正在提取会话数据...")
+        print(f"  Claude 目录: {claude_dir}")
+        print(f"  模式: 全量分析（不限制会话数量）")
         print()
 
         evidence = run_extraction(
@@ -180,12 +180,13 @@ def main():
         )
 
         print()
-        print(f"  Evidence bundle size: {len(evidence.to_prompt_context())} chars")
-        print(f"  Total messages: {evidence.total_messages}")
-        print(f"  Language: {evidence.detected_language}")
-        print(f"  Projects: {len(evidence.project_distribution)}")
-        print(f"  Keywords: {len(evidence.topic_keywords)}")
-        print(f"  Learning candidates: {len(evidence.learning_candidates)}")
+        print(f"  ✅ 证据包大小: {len(evidence.to_prompt_context())} 字符")
+        print(f"  总消息数: {evidence.total_messages}")
+        print(f"  已分析会话: {evidence.sessions_sampled}")
+        print(f"  语言: {evidence.detected_language}")
+        print(f"  项目数: {len(evidence.project_distribution)}")
+        print(f"  关键词数: {len(evidence.topic_keywords)}")
+        print(f"  学习候选: {len(evidence.learning_candidates)} 条")
         print()
 
         # Load interview seeds if available
@@ -202,7 +203,7 @@ def main():
 
         # Check if there's enough data to proceed
         if evidence.total_messages == 0 and evidence.sessions_total == 0:
-            print("No conversation history found. Nothing to bootstrap.")
+            print("没有找到对话历史。无需 bootstrap。")
             elapsed = time.time() - start_time
             report = generate_report(
                 install_dir,
@@ -233,29 +234,38 @@ def main():
         profile_data = None
 
         if not args.skip_claude:
-            print("[Phase 2] Invoking claude -p for intelligent synthesis...")
-            print(f"  Language: {lang}")
+            print("[Phase 2] 正在调用 LLM 智能合成...")
+            print(f"  语言: {lang}")
+            print(f"  目标提取量: {evidence.total_messages // 1000 * 30} 条信息点")
             print()
 
             profile_data = invoke_claude(evidence, lang=lang)
 
             if profile_data:
                 phase2_method = "claude-p"
-                print("  claude -p synthesis successful!")
+                print("  ✅ LLM 合成成功！")
+
+                # 显示提取统计
+                lessons = profile_data.get("lessons", {})
+                if isinstance(lessons, dict):
+                    total_lessons = sum(len(v) for v in lessons.values() if isinstance(v, list))
+                    general_count = len(lessons.get("general", []))
+                    domain_count = total_lessons - general_count
+                    print(f"  生成经验: {general_count} 条通用 + {domain_count} 条领域")
                 print()
             else:
-                print("  claude -p failed, falling back to heuristics...")
+                print("  ⚠️  LLM 调用失败，回退到启发式方法...")
                 print()
 
         if profile_data is None:
-            print("[Phase 2-fallback] Using Python heuristic synthesis...")
+            print("[Phase 2-fallback] 使用 Python 启发式合成...")
             profile_data = heuristic_synthesis(evidence)
             phase2_method = "heuristic"
-            print("  Heuristic synthesis complete.")
+            print("  ✅ 启发式合成完成。")
             print()
 
         # ── Phase 3: Safe Writing ─────────────────────────────
-        print("[Phase 3] Writing profile files...")
+        print("[Phase 3] 正在写入文件...")
         print()
 
         write_results = []
@@ -275,18 +285,34 @@ def main():
         write_results.append(result)
         print(f"  {result['file']}: {result['action']} ({result['reason']})")
 
-        # Write lessons
-        result = write_lessons(install_dir, profile_data.get("lessons", ""), lang)
-        write_results.append(result)
-        print(f"  {result['file']}: {result['action']} ({result['reason']})")
+        # Write lessons - now expects dict format
+        lessons_data = profile_data.get("lessons", {})
+        if isinstance(lessons_data, dict):
+            # New format: {"general": [...], "product": [...], ...}
+            general_lessons = lessons_data.get("general", [])
+            result = write_lessons(install_dir, general_lessons, lang)
+            write_results.append(result)
+            print(f"  {result['file']}: {result['action']} ({result['reason']})")
 
-        # Write domain lessons (product / growth)
-        domain_lessons = profile_data.get("domain_lessons", {})
-        for domain_key, candidates in domain_lessons.items():
-            if candidates:
-                result = write_domain_lessons(install_dir, domain_key, candidates, lang)
-                write_results.append(result)
-                print(f"  {result['file']}: {result['action']} ({result['reason']})")
+            # Write domain lessons directly from lessons dict
+            for domain_key, lesson_list in lessons_data.items():
+                if domain_key != "general" and lesson_list:
+                    result = write_domain_lessons(install_dir, domain_key, lesson_list, lang)
+                    write_results.append(result)
+                    print(f"  {result['file']}: {result['action']} ({result['reason']})")
+        else:
+            # Old format fallback: string (table rows)
+            result = write_lessons(install_dir, lessons_data, lang)
+            write_results.append(result)
+            print(f"  {result['file']}: {result['action']} ({result['reason']})")
+
+            # Old format: domain_lessons separate field
+            domain_lessons = profile_data.get("domain_lessons", {})
+            for domain_key, candidates in domain_lessons.items():
+                if candidates:
+                    result = write_domain_lessons(install_dir, domain_key, candidates, lang)
+                    write_results.append(result)
+                    print(f"  {result['file']}: {result['action']} ({result['reason']})")
 
         print()
 
@@ -311,11 +337,11 @@ def main():
         print("=" * 50)
         written = sum(1 for r in write_results if r["action"] == "written")
         skipped = sum(1 for r in write_results if r["action"] == "skipped")
-        print(f"Bootstrap complete! ({elapsed:.1f}s)")
-        print(f"  Files written: {written}")
-        print(f"  Files skipped: {skipped}")
-        print(f"  Method: {phase2_method}")
-        print(f"  Report: {report_path}")
+        print(f"✅ Bootstrap 完成！({elapsed:.1f}s)")
+        print(f"  已写入文件: {written}")
+        print(f"  已跳过文件: {skipped}")
+        print(f"  分析方法: {phase2_method}")
+        print(f"  报告: {report_path}")
         print("=" * 50)
 
     except Exception as e:

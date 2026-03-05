@@ -511,8 +511,302 @@ Output ONLY the JSON object, no other text."""
     return prompt
 
 
+def batch_process_candidates(
+    candidates: list[dict],
+    evidence: EvidenceBundle,
+    lang: str,
+    batch_size: int = 300
+) -> dict:
+    """分批并行处理 learning candidates.
+
+    Args:
+        candidates: Phase 1 提取的所有原始信号
+        evidence: 证据包（用于生成 profile/style/preferences）
+        lang: 语言
+        batch_size: 每批处理的候选数量
+
+    Returns:
+        {
+            "profile": "...",
+            "writing_style": "...",
+            "preferences": "...",
+            "lessons": {
+                "general": [...],
+                "product": [...],
+                ...
+            }
+        }
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    # Step 1: 分批
+    batches = [candidates[i:i+batch_size] for i in range(0, len(candidates), batch_size)]
+    print(f"  分成 {len(batches)} 批，每批最多 {batch_size} 条候选", file=sys.stderr)
+
+    # Step 2: 并行处理所有批次
+    all_lessons = {"general": [], "product": [], "growth": [], "advertising": [],
+                   "catalog": [], "competitors": [], "customers": [], "finance": [],
+                   "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+    with ThreadPoolExecutor(max_workers=min(len(batches), 5)) as executor:
+        futures = {
+            executor.submit(_process_batch, i, batch, lang): i
+            for i, batch in enumerate(batches)
+        }
+
+        for future in as_completed(futures):
+            batch_id = futures[future]
+            try:
+                batch_lessons = future.result()
+                print(f"  ✅ 批次 {batch_id} 完成", file=sys.stderr)
+
+                # 合并结果
+                if isinstance(batch_lessons, dict):
+                    for domain, lessons in batch_lessons.items():
+                        if isinstance(lessons, list):
+                            all_lessons.setdefault(domain, []).extend(lessons)
+                        else:
+                            print(f"  ⚠️  批次 {batch_id} 的 {domain} 不是列表: {type(lessons)}", file=sys.stderr)
+                else:
+                    print(f"  ⚠️  批次 {batch_id} 返回的不是字典: {type(batch_lessons)}", file=sys.stderr)
+
+            except Exception as e:
+                print(f"  ❌ 批次 {batch_id} 失败: {e}", file=sys.stderr)
+                import traceback
+                traceback.print_exc(file=sys.stderr)
+
+    # Step 3: 生成 profile/style/preferences（单独调用，不分批）
+    print(f"  生成 profile/style/preferences...", file=sys.stderr)
+    try:
+        profile_data = _generate_profile_data(evidence, lang)
+        print(f"  Profile data type: {type(profile_data)}", file=sys.stderr)
+        print(f"  Profile data keys: {profile_data.keys() if isinstance(profile_data, dict) else 'not a dict'}", file=sys.stderr)
+    except Exception as e:
+        print(f"  ⚠️  Profile 生成失败: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        raise
+
+    # Step 4: 合并结果
+    if not isinstance(profile_data, dict):
+        raise ValueError(f"profile_data is not a dict: {type(profile_data)}")
+
+    print(f"  合并 lessons 到 profile_data...", file=sys.stderr)
+    print(f"  all_lessons type: {type(all_lessons)}", file=sys.stderr)
+    print(f"  all_lessons keys: {all_lessons.keys() if isinstance(all_lessons, dict) else 'not a dict'}", file=sys.stderr)
+
+    profile_data["lessons"] = all_lessons
+    print(f"  ✅ 合并完成", file=sys.stderr)
+
+    return profile_data
+
+
+def _process_batch(batch_id: int, batch: list[dict], lang: str) -> dict:
+    """处理单个批次"""
+    prompt = _build_batch_prompt(batch, batch_id, lang)
+
+    try:
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        result = subprocess.run(
+            ["claude", "-p", prompt, "--output-format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+        if result.returncode != 0:
+            print(f"    批次 {batch_id} 失败 (exit {result.returncode})", file=sys.stderr)
+            return {"general": [], "product": [], "growth": [], "advertising": [],
+                    "catalog": [], "competitors": [], "customers": [], "finance": [],
+                    "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+        output = result.stdout.strip()
+        if not output:
+            print(f"    批次 {batch_id} 返回空输出", file=sys.stderr)
+            return {"general": [], "product": [], "growth": [], "advertising": [],
+                    "catalog": [], "competitors": [], "customers": [], "finance": [],
+                    "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+        parsed = json.loads(output)
+
+        # Extract lessons from response
+        if isinstance(parsed, dict) and "lessons" in parsed:
+            lessons = parsed["lessons"]
+            if isinstance(lessons, dict):
+                return lessons
+            else:
+                print(f"    批次 {batch_id} 的 lessons 不是字典: {type(lessons)}", file=sys.stderr)
+                return {"general": [], "product": [], "growth": [], "advertising": [],
+                        "catalog": [], "competitors": [], "customers": [], "finance": [],
+                        "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+        print(f"    批次 {batch_id} 输出中没有 lessons 字段", file=sys.stderr)
+        return {"general": [], "product": [], "growth": [], "advertising": [],
+                "catalog": [], "competitors": [], "customers": [], "finance": [],
+                "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+    except json.JSONDecodeError as e:
+        print(f"    批次 {batch_id} JSON 解析错误: {e}", file=sys.stderr)
+        return {"general": [], "product": [], "growth": [], "advertising": [],
+                "catalog": [], "competitors": [], "customers": [], "finance": [],
+                "fundraising": [], "hiring": [], "operations": [], "sales": []}
+    except Exception as e:
+        print(f"    批次 {batch_id} 错误: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"general": [], "product": [], "growth": [], "advertising": [],
+                "catalog": [], "competitors": [], "customers": [], "finance": [],
+                "fundraising": [], "hiring": [], "operations": [], "sales": []}
+
+
+def _build_batch_prompt(batch: list[dict], batch_id: int, lang: str) -> str:
+    """为单个批次生成 prompt（始终使用英语）"""
+    # Format candidates
+    candidates_text = "\n\n".join([
+        f"[{i+1}] Type: {c.get('type', 'unknown')}\n"
+        f"Summary: {c.get('summary', '')}\n"
+        f"Evidence: {c.get('evidence', '')}\n"
+        f"Confidence: {c.get('confidence', 'medium')}"
+        for i, c in enumerate(batch)
+    ])
+
+    return f"""You are an expert at distilling actionable lessons from conversation history.
+
+## Task
+
+Extract high-quality lessons from the following {len(batch)} raw signals.
+
+## Raw Signals
+
+{candidates_text}
+
+## Your Job
+
+1. **Filter noise**: Remove pure system messages, vague complaints, context-free fragments
+2. **Merge duplicates**: Consolidate repeated patterns into single lessons
+3. **Extract implicit patterns**: Infer habits and preferences from behavior sequences
+4. **Classify by domain**: Categorize into general/product/growth/advertising/...
+
+## Quality Standards
+
+- Each lesson must be **actionable** (tells AI what to do)
+- Each lesson must be **self-contained** (understandable without context)
+- Avoid vague descriptions ("user is professional" ❌ → "user prefers writing tests before implementation" ✅)
+
+## Output Format
+
+{{
+  "lessons": {{
+    "general": [
+      {{
+        "summary": "Clarify requirements first: when receiving vague tasks, ask 2-3 questions to confirm core needs before starting",
+        "scenario": "receiving new tasks",
+        "impact": "avoid rework",
+        "keywords": "requirements,communication"
+      }}
+    ],
+    "product": [...],
+    "growth": [...],
+    "advertising": [...],
+    "competitors": [...],
+    "customers": [...],
+    "finance": [...],
+    "fundraising": [...],
+    "hiring": [...],
+    "operations": [...],
+    "sales": [...],
+    "catalog": [...]
+  }}
+}}
+
+Output ONLY the JSON, nothing else."""
+
+
+def _generate_profile_data(evidence: EvidenceBundle, lang: str) -> dict:
+    """生成 profile/style/preferences（不分批，始终使用英语 prompt）"""
+
+    # 构建英语 prompt（无论 lang 参数是什么）
+    try:
+        context = evidence.to_prompt_context()
+        print(f"    Context length: {len(context)}", file=sys.stderr)
+    except Exception as e:
+        print(f"    ⚠️  获取 context 失败: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"profile": "", "writing_style": "", "preferences": ""}
+
+    # 安全地获取 keywords
+    try:
+        if isinstance(evidence.topic_keywords, list):
+            keywords = ', '.join(evidence.topic_keywords[:20])
+        else:
+            keywords = str(evidence.topic_keywords)[:100]
+    except Exception as e:
+        print(f"    ⚠️  获取 keywords 失败: {e}", file=sys.stderr)
+        keywords = "N/A"
+
+    prompt = f"""You are a user profiling expert. Analyze the conversation history evidence and generate a comprehensive user profile.
+
+## Evidence Summary
+
+- Total messages: {evidence.total_messages}
+- Sessions analyzed: {evidence.sessions_sampled}
+- Projects: {len(evidence.project_distribution)}
+- Keywords: {keywords}
+
+## Task
+
+Generate:
+1. **Profile** (markdown): Basic info, projects, work focus, work patterns
+2. **Writing Style** (markdown): One-line summary + expression preferences
+3. **Preferences** (markdown): Work preferences, communication style, tool choices
+
+## Output Format
+
+{{
+  "profile": "## Basic Information\\n...",
+  "writing_style": "**One-line summary**: ...\\n\\n### Expression Preferences\\n...",
+  "preferences": "## Work Preferences\\n..."
+}}
+
+Output ONLY the JSON, nothing else."""
+
+    # 调用 claude -p
+    try:
+        print(f"    调用 claude -p...", file=sys.stderr)
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        result = subprocess.run(
+            ["claude", "-p", prompt, "--output-format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+        if result.returncode == 0:
+            output = result.stdout.strip()
+            print(f"    解析 JSON 输出...", file=sys.stderr)
+            parsed = json.loads(output)
+            print(f"    ✅ Profile 生成成功", file=sys.stderr)
+            return parsed
+        else:
+            print(f"    ⚠️  claude -p 失败 (exit {result.returncode})", file=sys.stderr)
+            return {"profile": "", "writing_style": "", "preferences": ""}
+
+    except Exception as e:
+        print(f"  ⚠️  Profile generation failed: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"profile": "", "writing_style": "", "preferences": ""}
+
+
 def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
     """Invoke claude -p to synthesize user profile from evidence.
+
+    Uses batch parallel processing for large candidate sets.
 
     Args:
         evidence: Populated EvidenceBundle
@@ -522,7 +816,37 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
         Dict with keys: profile, writing_style, preferences, lessons
         None if invocation fails
     """
-    print("  [DEBUG] invoke_claude called, starting subprocess...")
+    candidates = evidence.learning_candidates
+    candidate_count = len(candidates)
+
+    print(f"  Phase 1 提取了 {candidate_count} 条原始信号", file=sys.stderr)
+
+    # 如果候选数量较少（< 300），使用原有的单次调用方式
+    if candidate_count < 300:
+        print(f"  使用单次 LLM 调用处理...", file=sys.stderr)
+        return _invoke_claude_single(evidence, lang)
+
+    # 否则使用分批并行处理
+    print(f"  使用分批并行处理...", file=sys.stderr)
+    try:
+        result = batch_process_candidates(candidates, evidence, lang, batch_size=300)
+        if result and "profile" in result:
+            return result
+        else:
+            print(f"  ⚠️  分批处理失败，回退到单次调用", file=sys.stderr)
+            return _invoke_claude_single(evidence, lang)
+    except Exception as e:
+        print(f"  ⚠️  分批处理错误: {e}，回退到单次调用", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return _invoke_claude_single(evidence, lang)
+
+
+def _invoke_claude_single(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
+    """Single LLM call for small candidate sets (< 300).
+
+    This is the original invoke_claude implementation, kept as fallback.
+    """
     system_prompt = build_system_prompt(lang)
     user_prompt = build_user_prompt(evidence)
 
@@ -536,7 +860,6 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
     try:
         # Unset CLAUDECODE to allow invocation from within a Claude Code session
         env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
-        print("  [DEBUG] Running subprocess.run with claude -p...")
         result = subprocess.run(
             ["claude", "-p", full_prompt, "--output-format", "json"],
             capture_output=True,
@@ -546,7 +869,6 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
             stdin=subprocess.DEVNULL,
             cwd=os.getcwd(),
         )
-        print(f"  [DEBUG] subprocess completed, returncode={result.returncode}")
 
         if result.returncode != 0:
             print(f"    ❌ claude -p failed (exit {result.returncode})")
@@ -562,11 +884,9 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
             return None
 
         # Parse the JSON output
-        # claude --output-format json wraps the response
         try:
             parsed = json.loads(output)
         except json.JSONDecodeError:
-            # Try to extract JSON from the response
             parsed = _extract_json_from_text(output)
             if parsed is None:
                 print("    ❌ Failed to parse claude -p output as JSON")
@@ -580,7 +900,6 @@ def invoke_claude(evidence: EvidenceBundle, lang: str = "en") -> Optional[dict]:
                 if isinstance(inner, dict) and "profile" in inner:
                     return inner
             except json.JSONDecodeError:
-                # result might contain the text directly
                 parsed = _extract_json_from_text(parsed["result"])
                 if parsed is None:
                     return None
@@ -1316,3 +1635,265 @@ def _build_lessons_rows(general_candidates: list[dict], lang: str = "en") -> str
         rows.append(f"| G{i} | {summary} | {source_label} | {ctype} | bootstrap |")
 
     return "\n".join(rows)
+
+
+# ── Batch parallel processing (New in optimization) ────────────
+
+def batch_process_candidates(
+    candidates: list[dict],
+    evidence: EvidenceBundle,
+    lang: str,
+    batch_size: int = 300
+) -> dict:
+    """分批并行处理 learning candidates.
+
+    Args:
+        candidates: Phase 1 提取的所有原始信号
+        evidence: 证据包（用于生成 profile/style/preferences）
+        lang: 语言
+        batch_size: 每批处理的候选数量
+
+    Returns:
+        {
+            "profile": "...",
+            "writing_style": "...",
+            "preferences": "...",
+            "lessons": {
+                "general": [...],
+                "product": [...],
+                "growth": [...],
+                ...
+            }
+        }
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    # Step 1: 分批
+    batches = [candidates[i:i+batch_size] for i in range(0, len(candidates), batch_size)]
+    print(f"  分成 {len(batches)} 批，每批最多 {batch_size} 条候选", file=sys.stderr)
+
+    # Step 2: 为每批生成 prompt 并并行处理
+    def process_batch(batch_id: int, batch: list[dict]) -> dict:
+        """处理单个批次"""
+        prompt = _build_batch_prompt(batch, batch_id, lang)
+
+        try:
+            env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+            result = subprocess.run(
+                ["claude", "-p", prompt, "--output-format", "json"],
+                capture_output=True,
+                text=True,
+                timeout=180,
+                env=env,
+                stdin=subprocess.DEVNULL,
+            )
+
+            if result.returncode != 0:
+                print(f"    批次 {batch_id} 失败 (exit {result.returncode})", file=sys.stderr)
+                return {"lessons": {}}
+
+            output = result.stdout.strip()
+            if not output:
+                print(f"    批次 {batch_id} 返回空输出", file=sys.stderr)
+                return {"lessons": {}}
+
+            # Parse JSON
+            try:
+                parsed = json.loads(output)
+            except json.JSONDecodeError:
+                parsed = _extract_json_from_text(output)
+                if parsed is None:
+                    print(f"    批次 {batch_id} JSON 解析失败", file=sys.stderr)
+                    return {"lessons": {}}
+
+            # Handle wrapped response
+            if "result" in parsed and isinstance(parsed["result"], str):
+                try:
+                    parsed = json.loads(parsed["result"])
+                except json.JSONDecodeError:
+                    parsed = _extract_json_from_text(parsed["result"])
+                    if parsed is None:
+                        return {"lessons": {}}
+
+            return parsed.get("lessons", {})
+
+        except subprocess.TimeoutExpired:
+            print(f"    批次 {batch_id} 超时 (180s)", file=sys.stderr)
+            return {"lessons": {}}
+        except Exception as e:
+            print(f"    批次 {batch_id} 错误: {e}", file=sys.stderr)
+            return {"lessons": {}}
+
+    # Step 3: 并行处理所有批次
+    all_lessons = {}
+
+    with ThreadPoolExecutor(max_workers=min(len(batches), 5)) as executor:
+        futures = {
+            executor.submit(process_batch, i, batch): i
+            for i, batch in enumerate(batches)
+        }
+
+        for future in as_completed(futures):
+            batch_id = futures[future]
+            try:
+                batch_lessons = future.result()
+                print(f"  ✅ 批次 {batch_id} 完成", file=sys.stderr)
+
+                # 合并结果
+                for domain, lessons in batch_lessons.items():
+                    if isinstance(lessons, list):
+                        all_lessons.setdefault(domain, []).extend(lessons)
+
+            except Exception as e:
+                print(f"  ❌ 批次 {batch_id} 失败: {e}", file=sys.stderr)
+
+    # Step 4: 生成 profile/style/preferences（单独调用，不分批）
+    print(f"  生成 profile/style/preferences...", file=sys.stderr)
+    profile_data = _generate_profile_data(evidence, lang)
+
+    # Step 5: 合并结果
+    profile_data["lessons"] = all_lessons
+
+    return profile_data
+
+
+def _build_batch_prompt(batch: list[dict], batch_id: int, lang: str) -> str:
+    """为单个批次生成 prompt（始终使用英语）"""
+    # 注意：无论 lang 参数是什么，prompt 始终用英语
+    # 这是因为英语 prompt 的效果更稳定，LLM 理解更准确
+
+    # Format candidates
+    lines = []
+    for i, c in enumerate(batch):
+        summary = c.get("summary", "")[:300]
+        ctype = c.get("type", "unknown")
+        evidence_str = ""
+        ev = c.get("evidence", "")
+        if isinstance(ev, str) and ev and ev != summary:
+            evidence_str = f" | context: {ev[:200]}"
+        elif isinstance(ev, list) and ev:
+            evidence_str = f" | context: {str(ev[0])[:200]}"
+        lines.append(f"[{i}] ({ctype}) {summary}{evidence_str}")
+
+    candidates_text = "\n".join(lines)
+
+    return f"""You are an expert at distilling actionable lessons from conversation history.
+
+## Task
+
+Extract high-quality lessons from the following {len(batch)} raw signals (batch {batch_id}).
+
+## Raw Signals
+
+{candidates_text}
+
+## Your Job
+
+1. **Filter noise**: Remove pure system messages, vague complaints, context-free fragments
+2. **Merge duplicates**: Consolidate repeated patterns into single lessons
+3. **Extract implicit patterns**: Infer habits and preferences from behavior sequences
+4. **Classify by domain**: Categorize into general/product/growth/advertising/competitors/customers/finance/fundraising/hiring/operations/sales/catalog
+
+## Quality Standards
+
+- Each lesson must be **actionable** (tells AI what to do)
+- Each lesson must be **self-contained** (understandable without context)
+- Avoid vague descriptions ("user is professional" ❌ → "user prefers writing tests before implementation" ✅)
+
+## Output Format
+
+{{
+  "lessons": {{
+    "general": [
+      {{
+        "summary": "Clarify requirements first: when receiving vague tasks, ask 2-3 questions to confirm core needs before starting",
+        "scenario": "receiving new tasks",
+        "impact": "avoid rework",
+        "keywords": "requirements,communication"
+      }}
+    ],
+    "product": [...],
+    "growth": [...],
+    "advertising": [...],
+    "competitors": [...],
+    "customers": [...],
+    "finance": [...],
+    "fundraising": [...],
+    "hiring": [...],
+    "operations": [...],
+    "sales": [...],
+    "catalog": [...]
+  }}
+}}
+
+Output ONLY the JSON, nothing else."""
+
+
+def _generate_profile_data(evidence: EvidenceBundle, lang: str) -> dict:
+    """生成 profile/style/preferences（不分批，始终使用英语 prompt）"""
+
+    # 构建英语 prompt（无论 lang 参数是什么）
+    prompt = f"""You are a user profiling expert. Analyze the conversation history evidence and generate a comprehensive user profile.
+
+## Evidence Summary
+
+- Total messages: {evidence.total_messages}
+- Sessions analyzed: {evidence.sessions_sampled}
+- Projects: {len(evidence.project_distribution)}
+- Keywords: {', '.join(list(evidence.topic_keywords)[:20]) if hasattr(evidence.topic_keywords, '__iter__') else str(evidence.topic_keywords)[:100]}
+
+## Task
+
+Generate:
+1. **Profile** (markdown): Basic info, projects, work focus, work patterns
+2. **Writing Style** (markdown): One-line summary + expression preferences
+3. **Preferences** (markdown): Work preferences, communication style, tool choices
+
+## Output Format
+
+{{
+  "profile": "## Basic Information\\n...",
+  "writing_style": "**One-line summary**: ...\\n\\n### Expression Preferences\\n...",
+  "preferences": "## Work Preferences\\n..."
+}}
+
+Output ONLY the JSON, nothing else."""
+
+    # 调用 claude -p
+    try:
+        env = {k: v for k, v in os.environ.items() if k != 'CLAUDECODE'}
+        result = subprocess.run(
+            ["claude", "-p", prompt, "--output-format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+        if result.returncode == 0:
+            output = result.stdout.strip()
+            if output:
+                try:
+                    parsed = json.loads(output)
+                except json.JSONDecodeError:
+                    parsed = _extract_json_from_text(output)
+                    if parsed is None:
+                        return {"profile": "", "writing_style": "", "preferences": ""}
+
+                # Handle wrapped response
+                if "result" in parsed and isinstance(parsed["result"], str):
+                    try:
+                        parsed = json.loads(parsed["result"])
+                    except json.JSONDecodeError:
+                        parsed = _extract_json_from_text(parsed["result"])
+                        if parsed is None:
+                            return {"profile": "", "writing_style": "", "preferences": ""}
+
+                return parsed
+
+        return {"profile": "", "writing_style": "", "preferences": ""}
+
+    except Exception as e:
+        print(f"  ⚠️  Profile generation failed: {e}", file=sys.stderr)
+        return {"profile": "", "writing_style": "", "preferences": ""}

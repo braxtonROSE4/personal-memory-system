@@ -278,30 +278,26 @@ class HistoryExtractor:
 class TranscriptSampler:
     """Sample session JSONL files for deep analysis."""
 
-    def __init__(self, claude_dir: Path, timeout_seconds: int = 1800):
+    def __init__(self, claude_dir: Path):
         """Initialize TranscriptSampler.
+
+        Analyzes all sessions without timeout limit. Users accept 5+ minute wait time.
 
         Args:
             claude_dir: Path to ~/.claude
-            timeout_seconds: Max time to spend analyzing sessions (default: 1800s = 30min)
         """
         self.claude_dir = claude_dir
         self.projects_dir = claude_dir / "projects"
-        self.timeout_seconds = timeout_seconds
 
     def sample(self) -> dict:
         """Sample session transcripts and extract representative messages.
 
-        Analyzes all sessions with a 30-minute timeout. If timeout is reached,
-        returns results from sessions analyzed so far.
+        Analyzes all sessions without timeout limit.
 
         Returns dict with:
             user_message_samples, avg_message_length,
             sessions_sampled, sessions_total, sampled_messages
         """
-        import time
-
-        start_time = time.time()
 
         if not self.projects_dir.exists():
             return {
@@ -328,7 +324,7 @@ class TranscriptSampler:
         # Select sessions to process - analyze all sessions
         all_sessions.sort(key=lambda x: x[1], reverse=True)
         selected = [path for path, size in all_sessions]
-        print(f"    Processing ALL {len(selected)} sessions (timeout: {self.timeout_seconds}s)...", file=sys.stderr)
+        print(f"    Processing ALL {len(selected)} sessions (no timeout)...", file=sys.stderr)
 
         # Parse selected sessions in parallel using threads (faster for I/O-bound tasks)
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -343,7 +339,6 @@ class TranscriptSampler:
         total_length = 0
         msg_count = 0
         valid_sessions = 0
-        timed_out = False
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             # Submit all parsing jobs
@@ -353,13 +348,9 @@ class TranscriptSampler:
             }
 
             # Process results as they complete
-            for future in as_completed(future_to_path):
-                # Check timeout
-                elapsed = time.time() - start_time
-                if elapsed > self.timeout_seconds:
-                    print(f"    ⚠️  Timeout reached ({elapsed:.0f}s). Using {valid_sessions} sessions analyzed so far...", file=sys.stderr)
-                    timed_out = True
-                    break
+            for i, future in enumerate(as_completed(future_to_path), 1):
+                # Progress indicator
+                print(f"    Analyzing sessions... ({i}/{len(selected)})", end="\r", file=sys.stderr)
 
                 session_path = future_to_path[future]
 
@@ -401,8 +392,11 @@ class TranscriptSampler:
                     total_length += len(m["content"])
                     msg_count += 1
 
-            # Keep full messages for learning extraction
-            all_messages_for_analysis.append(messages)
+                # Keep full messages for learning extraction
+                all_messages_for_analysis.append(messages)
+
+        # Print final newline after progress indicator
+        print(file=sys.stderr)
 
         # Deduplicate and limit samples
         seen = set()
@@ -531,17 +525,37 @@ class LearningExtractor:
     ]
 
     LESSON_PATTERNS = [
-        # Chinese
+        # Chinese - Original patterns
         r"(?:这次|这个)?(?:经验|教训)(?:是|就是)[：:]",
         r"以后(?:一定要|必须|记得|要|应该)(?:先|注意)",
         r"踩(?:了个|了一个)?坑",
         r"下次(?:要|应该|记得|注意)",
         r"(?:关键|重要)(?:的)?(?:发现|认知|理解)(?:是|就是)",
-        # English
+        # Chinese - Discovery patterns
+        r"我发现", r"发现了", r"原来", r"才知道",
+        # Chinese - Improvement patterns
+        r"这样做更好", r"应该这样", r"正确的做法", r"更好的方式",
+        # Chinese - Problem patterns
+        r"问题在于", r"错误是", r"失败原因", r"为什么不行",
+        # Chinese - Suggestion patterns
+        r"建议", r"推荐", r"最好", r"优先",
+        # Chinese - Contrast patterns
+        r"而不是", r"不要", r"避免", r"别",
+        # English - Original patterns
         r"(?:the )?(?:lesson|takeaway|learning)(?: here)? (?:is|was)",
         r"(?:from now on|going forward|always).+(?:make sure|remember)",
         r"(?:hit a (?:gotcha|pitfall|trap))",
         r"next time.+(?:should|need to|remember to)",
+        # English - Discovery patterns
+        r"found that", r"realized", r"turns out",
+        # English - Improvement patterns
+        r"better to", r"should instead", r"correct way",
+        # English - Problem patterns
+        r"problem (?:is|was)", r"mistake (?:is|was)", r"why it (?:failed|doesn't work)",
+        # English - Suggestion patterns
+        r"recommend", r"suggest", r"prefer",
+        # English - Contrast patterns
+        r"instead of", r"avoid", r"don't",
     ]
 
     FRAMEWORK_PATTERNS = [
@@ -591,9 +605,9 @@ class LearningExtractor:
                 seen.add(key)
                 unique.append(c)
 
-        # Keep only high/medium confidence, increased limit to 500
-        filtered = [c for c in unique if c.get("confidence") in ("high", "medium")]
-        return filtered[:500]  # Increased from 30 to 500
+        # Return all candidates - let Phase 2 LLM do quality control
+        # No confidence filtering here to maximize signal capture
+        return unique
 
     def _detect_corrections(self, messages: list[dict]) -> list[dict]:
         results = []
@@ -603,10 +617,9 @@ class LearningExtractor:
             content = m.get("content", "")
             for pattern in self.CORRECTION_PATTERNS:
                 if re.search(pattern, content):
-                    # Check there's a preceding and following assistant message
-                    has_prev = any(msg["role"] == "assistant" for msg in messages[:i])
+                    # Only check if there's a following assistant message
                     has_next = any(msg["role"] == "assistant" for msg in messages[i+1:])
-                    if has_prev and has_next:
+                    if has_next:
                         next_asst = ""
                         for msg in messages[i+1:]:
                             if msg["role"] == "assistant":
@@ -619,7 +632,7 @@ class LearningExtractor:
                             "evidence": f"{content[:80]} → {next_asst[:80]}",
                         })
                         break
-            if len(results) >= 10:  # Increased from 3 to 10
+            if len(results) >= 200:  # Increased per-session limit
                 break
         return results
 
@@ -645,7 +658,7 @@ class LearningExtractor:
                         "evidence": context,
                     })
                     break
-            if len(results) >= 10:  # Increased from 5 to 10
+            if len(results) >= 50:  # Per-session limit to avoid noise
                 break
         return results
 
@@ -679,7 +692,7 @@ class LearningExtractor:
                     "confidence": "medium",
                     "evidence": f"{title} ({len(numbered_items)} items)",
                 })
-            if len(results) >= 2:
+            if len(results) >= 200:  # Increased per-session limit
                 break
         return results
 
@@ -1116,14 +1129,14 @@ def detect_active_projects(claude_dir: Path, days: int = 14, name_mapping: dict[
 def run_extraction(
     claude_dir: Optional[Path] = None,
     install_dir: Optional[Path] = None,
-    timeout_seconds: int = 1800,
 ) -> EvidenceBundle:
     """Run all Phase 1 extractors and return an EvidenceBundle.
+
+    Analyzes all sessions without timeout limit.
 
     Args:
         claude_dir: Path to ~/.claude (default: ~/.claude)
         install_dir: Path to PMS install directory (for user_name from config.json)
-        timeout_seconds: Max time for session analysis (default: 1800s = 30min)
 
     Returns:
         Populated EvidenceBundle
@@ -1164,7 +1177,7 @@ def run_extraction(
 
     # 2. Transcript sampling
     print("  [2/7] Sampling session transcripts...")
-    sampler = TranscriptSampler(claude_dir, timeout_seconds=timeout_seconds)
+    sampler = TranscriptSampler(claude_dir)
     sample_data = sampler.sample()
 
     bundle.user_message_samples = sample_data["user_message_samples"]
