@@ -118,12 +118,6 @@ def main():
         help="Only extract and print, do not write files",
     )
     parser.add_argument(
-        "--max-sessions",
-        type=int,
-        default=None,
-        help="Maximum sessions to sample (default: None = analyze all sessions)",
-    )
-    parser.add_argument(
         "--background",
         action="store_true",
         help="Background mode (write log to .bootstrap-log.txt)",
@@ -177,13 +171,12 @@ def main():
         # ── Phase 1: Data Extraction ──────────────────────────
         print("[Phase 1] Extracting data from conversation history...")
         print(f"  Claude directory: {claude_dir}")
-        print(f"  Max sessions: {args.max_sessions if args.max_sessions is not None else 'ALL (no limit)'}")
+        print(f"  Mode: Analyze all sessions (30min timeout)")
         print()
 
         evidence = run_extraction(
             claude_dir=claude_dir,
             install_dir=install_dir,
-            max_sessions=args.max_sessions,
         )
 
         print()

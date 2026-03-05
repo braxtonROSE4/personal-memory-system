@@ -278,18 +278,31 @@ class HistoryExtractor:
 class TranscriptSampler:
     """Sample session JSONL files for deep analysis."""
 
-    def __init__(self, claude_dir: Path, max_sessions: int = None):
+    def __init__(self, claude_dir: Path, timeout_seconds: int = 1800):
+        """Initialize TranscriptSampler.
+
+        Args:
+            claude_dir: Path to ~/.claude
+            timeout_seconds: Max time to spend analyzing sessions (default: 1800s = 30min)
+        """
         self.claude_dir = claude_dir
         self.projects_dir = claude_dir / "projects"
-        self.max_sessions = max_sessions  # None = no limit, analyze all sessions
+        self.timeout_seconds = timeout_seconds
 
     def sample(self) -> dict:
         """Sample session transcripts and extract representative messages.
+
+        Analyzes all sessions with a 30-minute timeout. If timeout is reached,
+        returns results from sessions analyzed so far.
 
         Returns dict with:
             user_message_samples, avg_message_length,
             sessions_sampled, sessions_total, sampled_messages
         """
+        import time
+
+        start_time = time.time()
+
         if not self.projects_dir.exists():
             return {
                 "user_message_samples": [],
@@ -312,21 +325,10 @@ class TranscriptSampler:
 
         sessions_total = len(all_sessions)
 
-        # Sampling strategy: analyze all sessions if max_sessions is None
-        # Sort by size (larger sessions tend to have more content)
+        # Select sessions to process - analyze all sessions
         all_sessions.sort(key=lambda x: x[1], reverse=True)
-
-        # Select sessions to process
-        if self.max_sessions is None:
-            # No limit - process all sessions
-            selected = [path for path, size in all_sessions]
-            print(f"    Processing ALL {len(selected)} sessions (no sampling limit)...", file=sys.stderr)
-        else:
-            # Take enough sessions to account for filtering (~15% will be filtered out)
-            # So to get max_sessions valid sessions, we need to try ~1.2x that many
-            target_to_try = int(self.max_sessions * 1.2)
-            selected = [path for path, size in all_sessions[:target_to_try]]
-            print(f"    Attempting to parse {len(selected)} sessions to get {self.max_sessions} valid ones...", file=sys.stderr)
+        selected = [path for path, size in all_sessions]
+        print(f"    Processing ALL {len(selected)} sessions (timeout: {self.timeout_seconds}s)...", file=sys.stderr)
 
         # Parse selected sessions in parallel using threads (faster for I/O-bound tasks)
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -341,6 +343,7 @@ class TranscriptSampler:
         total_length = 0
         msg_count = 0
         valid_sessions = 0
+        timed_out = False
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             # Submit all parsing jobs
@@ -351,11 +354,14 @@ class TranscriptSampler:
 
             # Process results as they complete
             for future in as_completed(future_to_path):
-                session_path = future_to_path[future]
-
-                # Check if we've reached the limit (only if max_sessions is set)
-                if self.max_sessions is not None and valid_sessions >= self.max_sessions:
+                # Check timeout
+                elapsed = time.time() - start_time
+                if elapsed > self.timeout_seconds:
+                    print(f"    ⚠️  Timeout reached ({elapsed:.0f}s). Using {valid_sessions} sessions analyzed so far...", file=sys.stderr)
+                    timed_out = True
                     break
+
+                session_path = future_to_path[future]
 
                 try:
                     messages = future.result()
@@ -1110,14 +1116,14 @@ def detect_active_projects(claude_dir: Path, days: int = 14, name_mapping: dict[
 def run_extraction(
     claude_dir: Optional[Path] = None,
     install_dir: Optional[Path] = None,
-    max_sessions: Optional[int] = None,
+    timeout_seconds: int = 1800,
 ) -> EvidenceBundle:
     """Run all Phase 1 extractors and return an EvidenceBundle.
 
     Args:
         claude_dir: Path to ~/.claude (default: ~/.claude)
         install_dir: Path to PMS install directory (for user_name from config.json)
-        max_sessions: Max sessions to sample (None = analyze all sessions)
+        timeout_seconds: Max time for session analysis (default: 1800s = 30min)
 
     Returns:
         Populated EvidenceBundle
@@ -1158,7 +1164,7 @@ def run_extraction(
 
     # 2. Transcript sampling
     print("  [2/7] Sampling session transcripts...")
-    sampler = TranscriptSampler(claude_dir, max_sessions=max_sessions)
+    sampler = TranscriptSampler(claude_dir, timeout_seconds=timeout_seconds)
     sample_data = sampler.sample()
 
     bundle.user_message_samples = sample_data["user_message_samples"]
