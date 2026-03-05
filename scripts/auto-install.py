@@ -1089,7 +1089,6 @@ def main():
                     sys.executable, str(bootstrap_script),
                     "--install-dir", str(install_path),
                     "--background",
-                    "--max-sessions", "300",
                 ]
                 # Pass seeds file to bootstrap if available
                 seeds_file = install_path / ".interview-seeds.json"

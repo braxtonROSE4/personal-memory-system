@@ -287,7 +287,7 @@ class TestTranscriptSampler:
             entries.append(json.dumps({"type": "assistant", "message": {"content": f"Assistant reply {i}"}, "timestamp": f"2026-01-01T{10+i}:00:30"}))
         session.write_text("\n".join(entries))
 
-        sampler = TranscriptSampler(claude_dir, max_sessions=5)
+        sampler = TranscriptSampler(claude_dir, timeout_seconds=10)
         result = sampler.sample()
         assert result["sessions_total"] >= 1
         assert result["sessions_sampled"] >= 1
@@ -1442,7 +1442,7 @@ class TestRunExtraction:
         install_dir.mkdir()
         (install_dir / "config.json").write_text(json.dumps({"user": {"name": "TestUser"}}))
 
-        bundle = run_extraction(claude_dir=claude_dir, install_dir=install_dir, max_sessions=5)
+        bundle = run_extraction(claude_dir=claude_dir, install_dir=install_dir, timeout_seconds=10)
         assert bundle.total_messages == 10
         assert bundle.user_name == "TestUser"
 
