@@ -220,7 +220,7 @@ cd /path/to/personal-memory-system
 python3 scripts/auto-install.py \
   --name "Alice" \
   --seeds /tmp/pms-seeds.json \
-  --install-dir "install-path"
+  --install-dir ~/Documents/personal-memory
 ```
 
 This script automatically completes Phases 3-5 (template installation + Hook installation + Memory Server build + onboarding seed application + verification).
@@ -234,7 +234,7 @@ python3 scripts/install.py \
   --name "Username" \
   --role "Role" \
   --domains "Product,Growth" \
-  --install-dir "install-path"
+  --install-dir ~/Documents/personal-memory
 ```
 
 ---
@@ -244,7 +244,7 @@ python3 scripts/install.py \
 > If you used `auto-install.py`, this step has already been completed and can be skipped.
 
 ```bash
-cd install-path/.claude/memory-server
+cd ~/Documents/personal-memory/.claude/memory-server
 npm install
 npm run build
 ```
@@ -261,7 +261,7 @@ ls -la dist/index.js
 Use the automated verification tool (recommended):
 
 ```bash
-python3 scripts/verify-installation.py install-path
+python3 scripts/verify-installation.py ~/Documents/personal-memory
 ```
 
 Supports `--fix` for automatic repair of common issues, `--json` for JSON output.
@@ -270,20 +270,21 @@ Or manually follow the verification checklist in VERIFY.md. Key checks:
 
 1. File structure integrity
 ```bash
-ls -la install-path/CLAUDE.md
-ls -la install-path/_me/profile.md
-ls -la install-path/.claude/hooks/session-start.py
-ls -la install-path/.claude/memory-server/dist/index.js
+INSTALL_DIR=~/Documents/personal-memory  # adjust if you chose a different path
+ls -la $INSTALL_DIR/CLAUDE.md
+ls -la $INSTALL_DIR/_me/profile.md
+ls -la $INSTALL_DIR/.claude/hooks/session-start.py
+ls -la $INSTALL_DIR/.claude/memory-server/dist/index.js
 ```
 
 2. Hook scripts are executable
 ```bash
-python3 install-path/.claude/hooks/session-start.py --help 2>/dev/null; echo "Exit: $?"
+python3 $INSTALL_DIR/.claude/hooks/session-start.py --help 2>/dev/null; echo "Exit: $?"
 ```
 
 3. MCP configuration exists
 ```bash
-cat install-path/.mcp.json
+cat $INSTALL_DIR/.mcp.json
 ```
 
 ---
@@ -527,7 +528,7 @@ cd /path/to/personal-memory-system
 python3 scripts/auto-install.py \
   --name "Alice" \
   --seeds /tmp/pms-seeds.json \
-  --install-dir "安装路径"
+  --install-dir ~/Documents/personal-memory
 ```
 
 此脚本自动完成 Phase 3-5（模板安装 + Hook 安装 + Memory Server 构建 + Onboarding 种子写入 + 验证）。
@@ -541,7 +542,7 @@ python3 scripts/install.py \
   --name "用户名" \
   --role "角色" \
   --domains "Product,Growth" \
-  --install-dir "安装路径"
+  --install-dir ~/Documents/personal-memory
 ```
 
 ---
@@ -551,7 +552,7 @@ python3 scripts/install.py \
 > 如果使用了 `auto-install.py`，此步骤已自动完成，可跳过。
 
 ```bash
-cd 安装路径/.claude/memory-server
+cd ~/Documents/personal-memory/.claude/memory-server
 npm install
 npm run build
 ```
@@ -568,7 +569,7 @@ ls -la dist/index.js
 使用自动化验证工具（推荐）：
 
 ```bash
-python3 scripts/verify-installation.py 安装路径
+python3 scripts/verify-installation.py ~/Documents/personal-memory
 ```
 
 支持 `--fix` 自动修复常见问题，`--json` 输出 JSON 格式。
@@ -577,20 +578,21 @@ python3 scripts/verify-installation.py 安装路径
 
 1. 文件结构完整性
 ```bash
-ls -la 安装路径/CLAUDE.md
-ls -la 安装路径/_me/profile.md
-ls -la 安装路径/.claude/hooks/session-start.py
-ls -la 安装路径/.claude/memory-server/dist/index.js
+INSTALL_DIR=~/Documents/personal-memory  # 如果选了其他路径请修改
+ls -la $INSTALL_DIR/CLAUDE.md
+ls -la $INSTALL_DIR/_me/profile.md
+ls -la $INSTALL_DIR/.claude/hooks/session-start.py
+ls -la $INSTALL_DIR/.claude/memory-server/dist/index.js
 ```
 
 2. Hook 脚本可执行
 ```bash
-python3 安装路径/.claude/hooks/session-start.py --help 2>/dev/null; echo "Exit: $?"
+python3 $INSTALL_DIR/.claude/hooks/session-start.py --help 2>/dev/null; echo "Exit: $?"
 ```
 
 3. MCP 配置存在
 ```bash
-cat 安装路径/.mcp.json
+cat $INSTALL_DIR/.mcp.json
 ```
 
 ---

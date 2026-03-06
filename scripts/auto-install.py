@@ -26,6 +26,11 @@ from datetime import datetime
 from pathlib import Path
 
 
+DEFAULT_INSTALL_DIR = "~/Documents/personal-memory"
+PMS_MARKER_FILES = {"config.json", "CLAUDE.md"}
+PMS_MARKER_DIRS = {"_me", ".claude"}
+
+
 def get_repo_root():
     """Get repository root directory"""
     return Path(__file__).parent.parent
@@ -162,16 +167,18 @@ def load_config(config_path: str) -> dict:
 
 
 def build_config(args) -> tuple:
-    """Build config from command line arguments, returns (config, user_name, user_role, install_dir)"""
+    """Build config from command line arguments, returns (config, user_name, user_role, install_path)"""
     if args.config:
         config = load_config(args.config)
         user_name = config["user"]["name"]
         user_role = config["user"].get("role", "")
-        install_dir = args.install_dir or os.path.expanduser("~/Documents/personal-memory")
+        raw = args.install_dir or DEFAULT_INSTALL_DIR
+        install_path = Path(raw).expanduser().resolve()
     else:
         user_name = args.name
         user_role = args.role or ""
-        install_dir = args.install_dir or os.path.expanduser("~/Documents/personal-memory")
+        raw = args.install_dir or DEFAULT_INSTALL_DIR
+        install_path = Path(raw).expanduser().resolve()
 
         if not user_name:
             print("Error: must provide --name or --config")
@@ -236,7 +243,7 @@ def build_config(args) -> tuple:
         except (json.JSONDecodeError, IOError, ImportError):
             pass  # Seeds will be processed later in Phase 8.5
 
-    return config, user_name, user_role, install_dir
+    return config, user_name, user_role, install_path
 
 
 # ── Phase 3 & 4: Templates + Hook Installation (reuses install.py logic) ──────
@@ -275,10 +282,9 @@ def replace_placeholders(content, replacements):
     return content
 
 
-def install_templates(install_dir: str, config: dict, replacements: dict):
+def install_templates(install_path: Path, config: dict, replacements: dict):
     """Phase 3: Install template files"""
     repo_root = get_repo_root()
-    install_path = Path(install_dir)
 
     # Create directory structure
     (install_path / "_me").mkdir(parents=True, exist_ok=True)
@@ -1005,6 +1011,86 @@ def load_seeds_from_file(path: str) -> dict:
     return data
 
 
+# ── Path Safety Validation ─────────────────────────────────
+
+
+def _is_existing_pms_dir(path: Path) -> bool:
+    """Check if directory is an existing PMS installation (config.json has PMS schema)."""
+    config_file = path / "config.json"
+    if not config_file.exists():
+        return False
+    try:
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+        return "version" in data and "user" in data
+    except (json.JSONDecodeError, IOError):
+        return False
+
+
+def _is_repo_dir(path: Path) -> bool:
+    """Check if target path is inside the source code repository."""
+    repo_root = get_repo_root().resolve()
+    try:
+        path.resolve().relative_to(repo_root)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_install_target(install_path: Path, force: bool = False):
+    """Validate install target directory is safe to write to.
+
+    Exits with clear error message if the target is unsafe.
+    Designed for both human and AI Agent callers (no interactive prompts).
+    """
+    if not install_path.exists():
+        return  # New directory, safe
+
+    if not install_path.is_dir():
+        print(f"ERROR: Target path exists but is not a directory.", file=sys.stderr)
+        print(f"  Path: {install_path}", file=sys.stderr)
+        sys.exit(1)
+
+    if _is_existing_pms_dir(install_path):
+        print(f"  Detected existing PMS installation, upgrading: {install_path}")
+        return
+
+    if _is_repo_dir(install_path):
+        print(f"ERROR: Target directory is inside the PMS source code repository.", file=sys.stderr)
+        print(f"  Directory: {install_path}", file=sys.stderr)
+        print(f"  Repo root: {get_repo_root().resolve()}", file=sys.stderr)
+        print(f"", file=sys.stderr)
+        print(f"  Suggested fix:", file=sys.stderr)
+        print(f'    --install-dir "{DEFAULT_INSTALL_DIR}"', file=sys.stderr)
+        sys.exit(1)
+
+    # Check if directory has non-PMS content
+    entries = list(install_path.iterdir())
+    non_pms = [
+        e.name for e in entries
+        if e.name not in PMS_MARKER_FILES and e.name not in PMS_MARKER_DIRS
+        and not e.name.startswith(".")
+    ]
+
+    if non_pms:
+        if force:
+            print(f"  WARNING: Installing into non-empty directory (--force): {install_path}")
+            return
+
+        examples = ", ".join(sorted(non_pms)[:5])
+        print(f"ERROR: Target directory is not empty and is not a PMS installation.", file=sys.stderr)
+        print(f"  Directory: {install_path}", file=sys.stderr)
+        print(f"  Found {len(non_pms)} existing entries (e.g.: {examples})", file=sys.stderr)
+        print(f"", file=sys.stderr)
+        print(f"  This would scatter PMS files (CLAUDE.md, _me/, config.json) among your existing files.", file=sys.stderr)
+        print(f"", file=sys.stderr)
+        print(f"  Suggested fix:", file=sys.stderr)
+        print(f'    --install-dir "{install_path / "personal-memory"}"', file=sys.stderr)
+        print(f"", file=sys.stderr)
+        print(f"  Or force install here:", file=sys.stderr)
+        print(f"    --force", file=sys.stderr)
+        sys.exit(1)
+
+
 # ── Main ────────────────────────────────────────────────────
 
 def main():
@@ -1013,7 +1099,11 @@ def main():
     )
     parser.add_argument("--name", help="User name")
     parser.add_argument("--role", default="", help="User role")
-    parser.add_argument("--install-dir", help="Install directory")
+    parser.add_argument(
+        "--install-dir",
+        help=f"Target directory where all PMS files will be created. "
+             f"Defaults to {DEFAULT_INSTALL_DIR}",
+    )
     parser.add_argument("--config", help="Config file path")
     parser.add_argument(
         "--domains", default="Product,Growth", help="Enabled domains (comma-separated)"
@@ -1023,6 +1113,10 @@ def main():
     parser.add_argument("--skip-tests", action="store_true", help="Skip post-install tests")
     parser.add_argument("--skip-bootstrap", action="store_true", help="Skip bootstrap profile analysis")
     parser.add_argument("--seeds", help="Path to onboarding seeds JSON file (for non-interactive mode)")
+    parser.add_argument(
+        "--force", action="store_true",
+        help="Force install into non-empty directory that is not an existing PMS installation",
+    )
     args = parser.parse_args()
 
     start_time = time.time()
@@ -1042,10 +1136,9 @@ def main():
 
     # Phase 2: Configuration
     print("\n[Phase 2] Collecting configuration...")
-    config, user_name, user_role, install_dir = build_config(args)
-    install_path = Path(install_dir)
+    config, user_name, user_role, install_path = build_config(args)
     print(f"  User: {user_name}")
-    print(f"  Install directory: {install_dir}")
+    print(f"  Install directory: {install_path}")
     domains_str = ", ".join(
         d for d, c in config["domains"].items() if c.get("enabled")
     )
@@ -1070,8 +1163,9 @@ def main():
 
     # Phase 3 & 4: Install templates + Hooks
     print(f"\n[Phase 3-4] Installing templates and Hooks...")
+    validate_install_target(install_path, force=args.force)
     install_path.mkdir(parents=True, exist_ok=True)
-    created_files = install_templates(install_dir, config, replacements)
+    created_files = install_templates(install_path, config, replacements)
 
     # Phase 5: Memory Server automated build
     print(f"\n[Phase 5] Memory Server automated build...")

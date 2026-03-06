@@ -365,11 +365,11 @@ def main():
         config = load_config(args.config)
         user_name = config["user"]["name"]
         user_role = config["user"].get("role", "")
-        install_dir = args.install_dir or os.path.expanduser("~/Documents/personal-memory")
+        install_dir = str(Path(args.install_dir or "~/Documents/personal-memory").expanduser().resolve())
     else:
         user_name = args.name
         user_role = args.role
-        install_dir = args.install_dir or os.path.expanduser("~/Documents/personal-memory")
+        install_dir = str(Path(args.install_dir or "~/Documents/personal-memory").expanduser().resolve())
 
         if not user_name:
             print("Error: must provide --name or --config")
@@ -443,34 +443,61 @@ def main():
     print()
 
     # Phase 6: Auto-run bootstrap
-    print("\n[Phase 6] Running bootstrap to analyze conversation history...")
-    print("This may take up to 30 minutes depending on your history size.")
-    print("You can safely interrupt (Ctrl+C) and run it later with:")
+    print("\n" + "=" * 60)
+    print("🔍 Bootstrap 分析 — 让 AI 了解你")
+    print("=" * 60)
+    print()
+    print("正在分析你的 Claude Code 历史会话，提取：")
+    print("  • 你的项目和工作内容")
+    print("  • 你的工作习惯和偏好")
+    print("  • 你踩过的坑和学到的经验")
+    print("  • 你的技术栈和工具选择")
+    print()
+    print("这个过程会分析你本地所有的会话记录。")
+    print("预计需要 5-15 分钟，取决于你的历史会话数量。")
+    print()
+    print("你可以随时按 Ctrl+C 中断，稍后手动运行：")
     print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+    print()
+    print("-" * 60)
     print()
 
     try:
         import subprocess
         bootstrap_script = repo_root / "scripts" / "bootstrap.py"
+
+        # 前台运行，实时显示输出
         result = subprocess.run(
-            [sys.executable, str(bootstrap_script), "--install-dir", str(install_dir), "--background"],
+            [sys.executable, str(bootstrap_script), "--install-dir", str(install_dir)],
             cwd=str(repo_root),
-            timeout=1800,  # 30 min timeout
         )
+
         if result.returncode == 0:
-            print("\n✅ Bootstrap completed successfully!")
+            print()
+            print("=" * 60)
+            print("✅ Bootstrap 完成！")
+            print("=" * 60)
+            print()
+            print("AI 现在已经了解你了。下次启动 Claude Code 时，")
+            print("它会自动加载你的个人档案、工作习惯和经验教训。")
+            print()
         else:
-            print(f"\n⚠️  Bootstrap exited with code {result.returncode}")
-            print(f"You can re-run it manually: cd {install_dir} && python3 -m scripts.bootstrap")
-    except subprocess.TimeoutExpired:
-        print("\n⚠️  Bootstrap timed out (30min). You can re-run it manually:")
-        print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+            print()
+            print(f"⚠️  Bootstrap 未完成（退出码 {result.returncode}）")
+            print(f"你可以稍后手动运行：cd {install_dir} && python3 -m scripts.bootstrap")
+            print()
+
     except KeyboardInterrupt:
-        print("\n⚠️  Bootstrap interrupted. You can run it later:")
-        print(f"  cd {install_dir} && python3 -m scripts.bootstrap")
+        print()
+        print()
+        print("⚠️  Bootstrap 已中断")
+        print(f"你可以稍后手动运行：cd {install_dir} && python3 -m scripts.bootstrap")
+        print()
     except Exception as e:
-        print(f"\n⚠️  Bootstrap failed: {e}")
-        print(f"You can run it manually: cd {install_dir} && python3 -m scripts.bootstrap")
+        print()
+        print(f"⚠️  Bootstrap 失败: {e}")
+        print(f"你可以手动运行：cd {install_dir} && python3 -m scripts.bootstrap")
+        print()
 
 
 if __name__ == "__main__":
