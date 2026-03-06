@@ -198,11 +198,43 @@ def build_config(args) -> tuple:
                 "embedding_model": "text-embedding-3-small",
             },
         }
-        for domain in ["Product", "Growth"]:
+        all_domains = [
+            "Product", "Growth", "Fundraising", "Hiring", "Finance",
+            "Competitors", "Operations", "Customers", "Sales",
+            "Catalog", "Advertising",
+        ]
+        for domain in all_domains:
             config["domains"][domain] = {
                 "enabled": domain in enabled_domains,
                 "active_project": None,
             }
+
+    # If seeds file provided, extract domains and roles to enrich config
+    if args.seeds:
+        try:
+            with open(args.seeds, "r", encoding="utf-8") as f:
+                seeds_data = json.load(f)
+            # v2: merge seeds domains into config
+            if seeds_data.get("version", 1) >= 2:
+                for domain in seeds_data.get("domains", []):
+                    if domain not in config["domains"]:
+                        config["domains"][domain] = {"enabled": True, "active_project": None}
+                    else:
+                        config["domains"][domain]["enabled"] = True
+                # Extract role labels for config.user.role
+                from onboarding import ROLES
+                role_labels = []
+                for role_key in seeds_data.get("roles", []):
+                    role_data = ROLES.get(role_key, {})
+                    seed_lang = seeds_data.get("language", "en")
+                    label = role_data.get(seed_lang, role_data.get("en", role_key))
+                    role_labels.append(label)
+                if role_labels:
+                    config["user"]["role"] = " / ".join(role_labels)
+                if seeds_data.get("language"):
+                    config["user"]["language"] = seeds_data["language"]
+        except (json.JSONDecodeError, IOError, ImportError):
+            pass  # Seeds will be processed later in Phase 8.5
 
     return config, user_name, user_role, install_dir
 
@@ -928,19 +960,48 @@ def test_hook_execution(install_path: Path) -> dict:
 
 
 def load_seeds_from_file(path: str) -> dict:
-    """Load onboarding seeds from a JSON file (for non-interactive / AI agent mode)."""
+    """Load onboarding seeds from a JSON file (for non-interactive / AI agent mode).
+
+    Supports both v1 (flat) and v2 (structured) formats.
+    """
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (json.JSONDecodeError, IOError) as e:
         print(f"ERROR: Could not read seeds file '{path}': {e}")
         sys.exit(1)
-    # Validate required fields
-    required = ["name", "language"]
-    for key in required:
-        if not data.get(key):
-            print(f"ERROR: Seeds file missing required field: {key}")
+
+    version = data.get("version", 1)
+
+    if version >= 2:
+        # v2: validate roles (non-empty array) and domains (non-empty array)
+        if not data.get("roles") or not isinstance(data["roles"], list):
+            print("ERROR: Seeds v2 file missing required field: roles (non-empty array)")
             sys.exit(1)
+        if not data.get("domains") or not isinstance(data["domains"], list):
+            print("ERROR: Seeds v2 file missing required field: domains (non-empty array)")
+            sys.exit(1)
+        # Ensure name and language exist
+        if not data.get("name"):
+            print("ERROR: Seeds file missing required field: name")
+            sys.exit(1)
+        if not data.get("language"):
+            data["language"] = "en"
+        # Auto-generate role_and_context if missing
+        if not data.get("role_and_context"):
+            try:
+                from onboarding import _build_role_and_context
+                data["role_and_context"] = _build_role_and_context(data, data["language"])
+            except ImportError:
+                pass
+    else:
+        # v1: original validation
+        required = ["name", "language"]
+        for key in required:
+            if not data.get(key):
+                print(f"ERROR: Seeds file missing required field: {key}")
+                sys.exit(1)
+
     return data
 
 

@@ -29,58 +29,131 @@ If an existing personal management system is found (CLAUDE.md + `_me/` directory
 
 ---
 
-## Phase 2: Collect User Information (Onboarding Q0-Q6)
+## Phase 2: Collect User Information (Dynamic Cascade Onboarding Q0-Q10)
 
-Use the AskUserQuestion tool to collect **all** of the following information. Every question must be asked — do not skip or use defaults.
+Use the AskUserQuestion tool to collect user information in **3 rounds**. Role selection in Round 1 drives all subsequent options.
 
-### Q0: Language Preference
+### Round 1: Language + Name + Role + Work Background (Q0-Q3)
+
+**Q0: Language** — Single-select
 ```
-Question: "What language do you prefer to work in?"
-Type: Single-select
-Options:
-  - English (en)
-  - 中文 (zh)
-  - 日本語 (ja)
-  - Other (custom)
+Options: English (en), 中文 (zh)
 → seeds field: "language"
 ```
+All subsequent questions switch to selected language.
 
-### Q1: Name
+**Q1: Name** — Text input
 ```
-Question: "What is your name?"
-Type: Text input
 → seeds field: "name"
 ```
 
-### Q2: Role and Context
+**Q2: Role** — Multi-select + supplement text
 ```
-Question: "Tell me about your role and what you're working on."
-Guide: Include your role (PM, developer, founder...), what product/project you're working on, team size.
-Type: Text input
-→ seeds field: "role_and_context"
-```
-
-### Q3: Work Activities
-```
-Question: "What does a typical work week look like for you?"
-Guide: Select all that apply.
-Type: Multi-select
-Options:
-  - Writing PRDs / product specs
-  - Competitive analysis / market research
-  - Growth strategy / user acquisition
-  - Engineering / coding
-  - Content writing / copywriting
-  - Data analysis / reporting
-  - Project / team management
-  - Other (custom)
-→ seeds field: "work_activities" (comma-separated string of selected items)
+Options (use ROLES lookup table):
+  A) Product Manager / 产品经理
+  B) Engineer / Developer / 工程师/开发者
+  C) Designer / 设计师
+  D) Growth / Marketing / 增长/市场
+  E) Sales / Business Dev / 销售/商务拓展
+  F) Founder / CEO / 创始人/CEO
+  G) Operations / 运营
+  H) E-commerce / 电商
+  I) Data Analyst / 数据分析师
+  J) Researcher / 研究员
+Supplement: "If the above isn't quite right, describe your actual role:"
+→ seeds fields: "roles" (array of role keys), "roles_supplement"
 ```
 
-### Q4: Collaboration Style
+**Q3: Work Background** — Text input with dynamic guide
 ```
-Question: "How do you want Claude to help you?"
-Type: Single-select
+Guide varies by selected roles (use ROLE_CONTEXT_GUIDE table):
+  product_manager → "What product are you building? Team size?"
+  founder_ceo → "Company name and stage? Team size?"
+  engineer → "What are you building? What tech stack?"
+  (combine guides if multiple roles selected)
+→ seeds field: "role_context"
+```
+
+### Round 2: Stage + Domains + Activities + Tools (Q4-Q7)
+
+**AI agent must dynamically generate these options** based on roles selected in Round 1.
+
+**Q4: Current Stage** — Single-select + supplement
+```
+Options from ROLE_STAGES table (priority: founder > PM > others):
+  Example for founder_ceo (zh): 天使/想法阶段, 种子轮/组建团队, A 轮/快速增长, 规模化扩张, 成熟公司
+  Example for product_manager (en): Research / Ideation, MVP / Building, Launched / Iterating, Growth / Scaling, Mature product
+Supplement: "Anything to add about your current status?"
+→ seeds fields: "stage", "stage_supplement"
+```
+
+**Q5: Domains** — Multi-select + supplement
+```
+Show ALL 11 domains, mark role-recommended ones with ★ (use ROLE_DOMAIN_MAP):
+  Product, Growth, Competitors, Sales, Fundraising, Hiring, Finance, Operations, Customers, Catalog, Advertising
+
+ROLE_DOMAIN_MAP (for ★ marking):
+  product_manager → Product, Competitors, Customers
+  engineer → Product
+  designer → Product, Customers
+  growth_marketing → Growth, Advertising, Customers
+  sales_bd → Sales, Customers, Competitors
+  founder_ceo → Product, Growth, Fundraising, Hiring, Finance, Competitors
+  operations → Operations, Customers
+  ecommerce → Catalog, Advertising, Sales, Customers
+  data_analyst → Product, Customers
+  researcher → Product, Competitors
+  (multi-role: take union)
+
+Supplement: "Any other areas?"
+→ seeds field: "domains" (array of domain names)
+```
+
+**Q6: Work Activities** — Multi-select + supplement
+```
+Options dynamically generated from DOMAIN_ACTIVITIES for selected domains + _general:
+  Each domain provides 3-5 activity options. Combine and dedup.
+  Example: PM selects Product + Competitors → 5 + 3 + 4 (general) = 12 options
+
+DOMAIN_ACTIVITIES index (4-5 per domain):
+  Product: PRD writing, user research, feature prioritization, product review, metrics definition
+  Growth: growth strategy, content marketing/SEO, A/B testing, KOL/channels, community
+  Competitors: competitive analysis, market research, positioning strategy
+  Sales: pipeline management, proposals, negotiation, client visits, CRM
+  Fundraising: fundraising strategy, BP/pitch deck, financial modeling, investor relations
+  Hiring: recruiting, JD writing, team building, compensation
+  Finance: financial analysis, cash flow, unit economics, financial reporting
+  Operations: process optimization, OKR, project management, supply chain
+  Customers: customer success, user feedback/NPS, lifecycle management, user segmentation
+  Catalog: product selection, inventory/SKU, supplier management, pricing strategy
+  Advertising: ad placement, creative/copy, ROAS optimization, asset management
+  _general: engineering/coding, content creation, data analysis, documentation
+
+Supplement: "Anything else you do regularly?"
+→ seeds field: "work_activities" (comma-separated string: selected values + supplement)
+```
+
+**Q7: Tools** — Multi-select + supplement
+```
+Options from ROLE_TOOLS for selected roles + _general:
+  Role-specific examples:
+    product_manager: Figma, Jira/Linear, Analytics (Mixpanel/Amplitude)
+    engineer: GitHub/GitLab, VS Code/IDE, Docker/CI-CD
+    growth_marketing: Google Analytics, SEO tools, Email marketing, Social media tools
+    sales_bd: CRM (Salesforce/HubSpot)
+    ecommerce: Shopify/platform tools, ERP/inventory
+  General: Notion, 飞书/Lark, Slack/Discord, Google Workspace, Microsoft 365, 钉钉
+
+Supplement: "Any other tools?"
+→ seeds fields: "tools" (array), "tools_supplement"
+```
+
+### Round 3: Style + Preferences (Q8-Q10)
+
+These are universal — not role-dependent.
+
+**Q8: Collaboration Style** — Single-select
+```
 Options:
   - Direct — Give me answers directly, just execute. (direct)
   - Thorough — Ask clarifying questions first, then give thorough answers. (thorough)
@@ -89,10 +162,8 @@ Options:
 → seeds field: "collaboration_style"
 ```
 
-### Q5: Output Style
+**Q9: Output Style** — Single-select
 ```
-Question: "What output style do you prefer?"
-Type: Single-select
 Options:
   - Direct and efficient (Recommended) — concise, tables and bullets, no fluff. (default)
   - Detailed and thorough — comprehensive with examples and context. (detailed)
@@ -100,11 +171,9 @@ Options:
 → seeds field: "output_style"
 ```
 
-### Q6: Preferences and Tools (optional)
+**Q10: Preferences and Taboos** (optional) — Text input
 ```
-Question: "Any specific preferences or things you want Claude to avoid?"
-Guide: Language/tone, format preferences, things to avoid, tools you use.
-Type: Text input (can be empty)
+Guide: Language/tone, format preferences, things to avoid.
 → seeds field: "preferences_and_tools"
 ```
 
@@ -115,46 +184,48 @@ Default: ~/Documents/personal-memory
 → CLI flag: --install-dir
 ```
 
-### Domain Selection
-```
-Question: "Which domain workspaces would you like to use?"
-Type: Multi-select
-Options:
-  - Product (Product/PRD) — Product design, PRD writing
-  - Growth (Growth/Operations) — Growth strategy, KOL campaigns
-→ CLI flag: --domains
-```
-
 ---
 
 ## Phase 3: Execute Installation
 
-After collecting all Q0-Q6 answers, write them to a temporary JSON file and run the install script:
+After collecting Q0-Q10 answers, write a **v2 seeds JSON** file and run the install script:
 
 ```bash
-# 1. Write onboarding seeds to a temporary JSON file
+# 1. Write onboarding seeds (v2 format) to a temporary JSON file
 cat > /tmp/pms-seeds.json << 'EOF'
 {
+  "version": 2,
   "language": "en",
-  "name": "Username",
-  "role_and_context": "...",
-  "work_activities": "PRD writing, product specs, competitive analysis, market research",
-  "collaboration_style": "direct",
+  "name": "Alice",
+  "roles": ["product_manager", "founder_ceo"],
+  "roles_supplement": "also do some growth experiments",
+  "role_context": "Building an AI browser called ego, 5-person team",
+  "stage": "MVP / Building",
+  "stage_supplement": "just launched 2 weeks ago, still fixing bugs",
+  "domains": ["Product", "Competitors", "Customers", "Growth", "Fundraising", "Hiring", "Finance"],
+  "work_activities": "PRD writing, product specs, competitive analysis, market research, fundraising strategy, investor outreach",
+  "tools": ["Figma", "Notion", "GitHub"],
+  "tools_supplement": "Linear for project management",
+  "collaboration_style": "challenger",
   "output_style": "default",
-  "preferences_and_tools": "..."
+  "preferences_and_tools": "Don't use em dashes",
+  "completed": true,
+  "role_and_context": "Product Manager / Founder (also do some growth experiments), Building an AI browser called ego, 5-person team"
 }
 EOF
 
 # 2. Run installation with seeds file
+# --domains is auto-derived from seeds.domains, but can be overridden
 cd /path/to/personal-memory-system
 python3 scripts/auto-install.py \
-  --name "Username" \
-  --domains "Product,Growth" \
+  --name "Alice" \
   --seeds /tmp/pms-seeds.json \
   --install-dir "install-path"
 ```
 
 This script automatically completes Phases 3-5 (template installation + Hook installation + Memory Server build + onboarding seed application + verification).
+
+The `--domains` flag is optional when using v2 seeds — domains are extracted from the seeds file automatically.
 
 If auto-install.py is not available, use the basic install script (but note: onboarding will need to be done interactively):
 
@@ -278,58 +349,118 @@ ls -la ~/.claude/
 
 ---
 
-## Phase 2: 收集用户信息（Onboarding Q0-Q6）
+## Phase 2: 收集用户信息（动态级联 Onboarding Q0-Q10）
 
-使用 AskUserQuestion 工具收集以下**全部**信息。每个问题都必须询问，不能跳过或使用默认值。
+使用 AskUserQuestion 工具分 **3 轮** 收集用户信息。第 1 轮的角色选择驱动后续所有选项。
 
-### Q0：语言偏好
+### 第 1 轮：语言 + 名字 + 角色 + 工作背景（Q0-Q3）
+
+**Q0：语言** — 单选
 ```
-问题: "你希望使用什么语言？"
-类型: 单选
-选项:
-  - English (en)
-  - 中文 (zh)
-  - 日本語 (ja)
-  - 其他（自定义）
+选项: English (en), 中文 (zh)
 → seeds 字段: "language"
 ```
+后续所有问题切换为所选语言。
 
-### Q1：名字
+**Q1：名字** — 文本输入
 ```
-问题: "你的名字是什么？"
-类型: 文本输入
 → seeds 字段: "name"
 ```
 
-### Q2：角色与上下文
+**Q2：角色** — 多选 + 补充文本
 ```
-问题: "你的角色是什么？在做什么产品/项目？"
-引导: 包含你的角色（产品经理、开发者、创始人…）、产品/项目、团队规模。
-类型: 文本输入
-→ seeds 字段: "role_and_context"
-```
-
-### Q3：每周工作内容
-```
-问题: "你每周的工作内容大概是什么样的？"
-引导: 选择所有符合的选项。
-类型: 多选
-选项:
-  - 写 PRD / 产品文档
-  - 竞品分析 / 市场调研
-  - 增长策略 / 用户获取
-  - 写代码 / 技术开发
-  - 内容创作 / 文案
-  - 数据分析 / 报告
-  - 项目管理 / 团队管理
-  - 其他（自定义）
-→ seeds 字段: "work_activities"（逗号分隔的选中项字符串）
+选项（使用 ROLES 映射表）：
+  A) 产品经理
+  B) 工程师/开发者
+  C) 设计师
+  D) 增长/市场
+  E) 销售/商务拓展
+  F) 创始人/CEO
+  G) 运营
+  H) 电商
+  I) 数据分析师
+  J) 研究员
+补充: "如果以上不完全准确，描述你的实际角色："
+→ seeds 字段: "roles"（角色 key 数组）, "roles_supplement"
 ```
 
-### Q4：协作风格
+**Q3：工作背景** — 文本输入，引导语随角色动态变化
 ```
-问题: "你希望 Claude 怎么和你协作？"
-类型: 单选
+引导语依据 ROLE_CONTEXT_GUIDE 表：
+  产品经理 → "你在做什么产品？团队多大？"
+  创始人 → "公司叫什么？什么阶段？团队多大？"
+  工程师 → "你在做什么项目？用什么技术栈？"
+  （多角色时合并引导语）
+→ seeds 字段: "role_context"
+```
+
+### 第 2 轮：阶段 + 领域 + 工作内容 + 工具（Q4-Q7）
+
+**AI agent 必须根据第 1 轮选择的角色动态生成选项。**
+
+**Q4：当前阶段** — 单选 + 补充
+```
+选项来自 ROLE_STAGES 表（优先级：founder > PM > 其他）：
+  创始人/CEO 示例: 天使/想法阶段, 种子轮/组建团队, A 轮/快速增长, 规模化扩张, 成熟公司
+  产品经理 示例: 调研/构思, MVP 开发中, 已上线/迭代中, 增长/规模化, 成熟产品
+补充: "补充当前状态："
+→ seeds 字段: "stage", "stage_supplement"
+```
+
+**Q5：领域确认** — 多选 + 补充
+```
+展示全部 11 个领域，根据角色用 ★ 标记推荐领域（使用 ROLE_DOMAIN_MAP）：
+  产品, 增长, 竞品, 销售, 融资, 招聘, 财务, 运营, 客户, 商品, 广告
+
+ROLE_DOMAIN_MAP（用于 ★ 标记）：
+  product_manager → Product, Competitors, Customers
+  engineer → Product
+  designer → Product, Customers
+  growth_marketing → Growth, Advertising, Customers
+  sales_bd → Sales, Customers, Competitors
+  founder_ceo → Product, Growth, Fundraising, Hiring, Finance, Competitors
+  operations → Operations, Customers
+  ecommerce → Catalog, Advertising, Sales, Customers
+  data_analyst → Product, Customers
+  researcher → Product, Competitors
+  （多角色取并集）
+
+补充: "还有什么领域？"
+→ seeds 字段: "domains"（领域名称数组）
+```
+
+**Q6：工作内容** — 多选 + 补充
+```
+选项从 DOMAIN_ACTIVITIES 动态生成（已选领域 + _general），合并去重：
+  每个领域提供 3-5 个活动选项，例如：
+  Product: 写 PRD、用户调研、功能优先级、产品评审、指标定义
+  Growth: 增长策略、内容营销/SEO、A/B 测试、KOL/渠道合作、社区运营
+  Competitors: 竞品分析、市场调研、定位策略
+  _general: 写代码、内容创作、数据分析、文档整理
+
+补充: "还有什么常做的事？"
+→ seeds 字段: "work_activities"（逗号分隔字符串：选中项 + 补充文本）
+```
+
+**Q7：常用工具** — 多选 + 补充
+```
+选项从 ROLE_TOOLS 动态生成（已选角色 + _general）：
+  角色工具示例：
+    产品经理: Figma, Jira/Linear, 数据分析 (Mixpanel/Amplitude)
+    工程师: GitHub/GitLab, VS Code/IDE, Docker/CI-CD
+    增长/市场: Google Analytics, SEO 工具, 邮件营销, 社交媒体工具
+  通用: Notion, 飞书, Slack/Discord, Google Workspace, Microsoft 365, 钉钉
+
+补充: "还用什么工具？"
+→ seeds 字段: "tools"（数组）, "tools_supplement"
+```
+
+### 第 3 轮：风格 + 偏好（Q8-Q10）
+
+通用问题，不随角色变化。
+
+**Q8：协作风格** — 单选
+```
 选项:
   - 直接高效 — 直接给方案，少问问题 (direct)
   - 先理解再产出 — 可以多问几个问题确保准确 (thorough)
@@ -338,10 +469,8 @@ ls -la ~/.claude/
 → seeds 字段: "collaboration_style"
 ```
 
-### Q5：输出风格
+**Q9：输出风格** — 单选
 ```
-问题: "你希望 Claude 用什么风格输出内容？"
-类型: 单选
 选项:
   - 直接高效（推荐）— 简洁，多用表格和要点，不废话 (default)
   - 详尽完整 — 详细解释，附带示例和上下文 (detailed)
@@ -349,11 +478,9 @@ ls -la ~/.claude/
 → seeds 字段: "output_style"
 ```
 
-### Q6：偏好与禁忌（可选）
+**Q10：偏好与禁忌**（可选）— 文本输入
 ```
-问题: "你有什么特别的偏好或禁忌？"
-引导: 语言/语气、格式偏好、要避免的、常用工具。
-类型: 文本输入（可为空）
+引导: 语言/语气、格式偏好、要避免的。
 → seeds 字段: "preferences_and_tools"
 ```
 
@@ -364,46 +491,48 @@ ls -la ~/.claude/
 → CLI 参数: --install-dir
 ```
 
-### 领域选择
-```
-问题: "你希望使用哪些领域工作区？"
-类型: 多选
-选项:
-  - Product（产品/PRD）— 产品设计、PRD 写作
-  - Growth（增长/运营）— 增长策略、KOL 方案
-→ CLI 参数: --domains
-```
-
 ---
 
 ## Phase 3: 执行安装
 
-收集完 Q0-Q6 所有答案后，写入临时 JSON 文件并运行安装脚本：
+收集完 Q0-Q10 所有答案后，写入 **v2 格式** 的临时 JSON 文件并运行安装脚本：
 
 ```bash
-# 1. 将 AskUserQuestion 收集的答案写入临时 JSON
+# 1. 将 AskUserQuestion 收集的答案写入临时 JSON（v2 格式）
 cat > /tmp/pms-seeds.json << 'EOF'
 {
+  "version": 2,
   "language": "zh",
-  "name": "用户名",
-  "role_and_context": "...",
-  "work_activities": "写 PRD、产品文档, 竞品分析、市场调研",
-  "collaboration_style": "direct",
+  "name": "Alice",
+  "roles": ["product_manager", "founder_ceo"],
+  "roles_supplement": "也兼做一些增长实验",
+  "role_context": "在一个 5 人创业团队做一个叫 ego 的 AI 浏览器",
+  "stage": "MVP 开发中",
+  "stage_supplement": "刚上线 2 周，还在修 bug",
+  "domains": ["Product", "Competitors", "Customers", "Growth", "Fundraising", "Hiring", "Finance"],
+  "work_activities": "写 PRD、产品文档, 竞品分析、市场调研, 融资策略、投资人沟通",
+  "tools": ["Figma", "Notion", "飞书", "GitHub"],
+  "tools_supplement": "内部用 Linear 做项目管理",
+  "collaboration_style": "challenger",
   "output_style": "default",
-  "preferences_and_tools": "..."
+  "preferences_and_tools": "不要用破折号",
+  "completed": true,
+  "role_and_context": "产品经理 / 创始人（也兼做一些增长实验），在一个 5 人创业团队做一个叫 ego 的 AI 浏览器"
 }
 EOF
 
 # 2. 运行安装（传入 seeds 文件）
+# --domains 可选，v2 seeds 会自动提取领域
 cd /path/to/personal-memory-system
 python3 scripts/auto-install.py \
-  --name "用户名" \
-  --domains "Product,Growth" \
+  --name "Alice" \
   --seeds /tmp/pms-seeds.json \
   --install-dir "安装路径"
 ```
 
 此脚本自动完成 Phase 3-5（模板安装 + Hook 安装 + Memory Server 构建 + Onboarding 种子写入 + 验证）。
+
+使用 v2 seeds 时 `--domains` 参数可选 — 领域会自动从 seeds 文件中提取。
 
 如果 auto-install.py 不可用，使用基础安装脚本（注意：onboarding 需要交互式完成）：
 

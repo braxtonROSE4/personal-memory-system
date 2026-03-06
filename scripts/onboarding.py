@@ -2,14 +2,18 @@
 """
 Onboarding Interview — Interactive CLI setup for Personal Memory System.
 
-Runs 7 questions (Q0-Q6) to collect user profile information:
-- Q0: Language preference
+Runs 11 questions (Q0-Q10) as a dynamic cascade questionnaire:
+- Q0: Language (en/zh)
 - Q1: Name (skipped if --name provided)
-- Q2: Role and work context
-- Q3: Daily work activities
-- Q4: Collaboration style preference
-- Q5: Output style preference
-- Q6: Preferences and tools
+- Q2: Role (multi-select + supplement)
+- Q3: Work background (free text, guide varies by role)
+- Q4: Current stage (single-select + supplement, options vary by role)
+- Q5: Domains (multi-select + supplement, pre-selected by role)
+- Q6: Work activities (multi-select + supplement, options vary by domain)
+- Q7: Tools (multi-select + supplement, options vary by role)
+- Q8: Collaboration style (single-select)
+- Q9: Output style (single-select)
+- Q10: Preferences and taboos (optional text)
 
 Results are:
 1. Written directly to _me/*.md files (immediate effect)
@@ -30,19 +34,319 @@ sys.path.insert(0, str(REPO_ROOT))
 from core.bootstrap.writer import is_at_default
 
 
-# ── Question definitions (bilingual) ─────────────────────────────────
+# ── Role & Domain data structures ────────────────────────────────────
+
+ROLES = {
+    "product_manager":  {"en": "Product Manager",          "zh": "产品经理"},
+    "engineer":         {"en": "Engineer / Developer",     "zh": "工程师/开发者"},
+    "designer":         {"en": "Designer",                 "zh": "设计师"},
+    "growth_marketing": {"en": "Growth / Marketing",       "zh": "增长/市场"},
+    "sales_bd":         {"en": "Sales / Business Dev",     "zh": "销售/商务拓展"},
+    "founder_ceo":      {"en": "Founder / CEO",            "zh": "创始人/CEO"},
+    "operations":       {"en": "Operations",               "zh": "运营"},
+    "ecommerce":        {"en": "E-commerce",               "zh": "电商"},
+    "data_analyst":     {"en": "Data Analyst",             "zh": "数据分析师"},
+    "researcher":       {"en": "Researcher",               "zh": "研究员"},
+}
+
+ALL_DOMAINS = [
+    "Product", "Growth", "Competitors", "Sales", "Fundraising",
+    "Hiring", "Finance", "Operations", "Customers", "Catalog", "Advertising",
+]
+
+ROLE_DOMAIN_MAP = {
+    "product_manager":  ["Product", "Competitors", "Customers"],
+    "engineer":         ["Product"],
+    "designer":         ["Product", "Customers"],
+    "growth_marketing": ["Growth", "Advertising", "Customers"],
+    "sales_bd":         ["Sales", "Customers", "Competitors"],
+    "founder_ceo":      ["Product", "Growth", "Fundraising", "Hiring", "Finance", "Competitors"],
+    "operations":       ["Operations", "Customers"],
+    "ecommerce":        ["Catalog", "Advertising", "Sales", "Customers"],
+    "data_analyst":     ["Product", "Customers"],
+    "researcher":       ["Product", "Competitors"],
+}
+
+ROLE_CONTEXT_GUIDE = {
+    "product_manager":  {"en": "What product are you building? Team size?",
+                         "zh": "你在做什么产品？团队多大？"},
+    "engineer":         {"en": "What are you building? What tech stack?",
+                         "zh": "你在做什么项目？用什么技术栈？"},
+    "designer":         {"en": "What product/brand? What's your design focus?",
+                         "zh": "什么产品/品牌？设计重点在哪？"},
+    "growth_marketing": {"en": "What product/brand? Main channels?",
+                         "zh": "什么产品/品牌？主要渠道是？"},
+    "sales_bd":         {"en": "What market/industry? What do you sell?",
+                         "zh": "什么行业/市场？卖什么产品/服务？"},
+    "founder_ceo":      {"en": "Company name and stage? Team size?",
+                         "zh": "公司叫什么？什么阶段？团队多大？"},
+    "operations":       {"en": "What team/processes do you manage?",
+                         "zh": "你管理什么团队/流程？"},
+    "ecommerce":        {"en": "What products/platform? Scale?",
+                         "zh": "什么品类/平台？规模多大？"},
+    "data_analyst":     {"en": "What data do you work with? What tools?",
+                         "zh": "你分析什么数据？用什么工具？"},
+    "researcher":       {"en": "What field/topic? Research approach?",
+                         "zh": "研究什么领域/课题？用什么方法？"},
+    "_default":         {"en": "Briefly describe your work context.",
+                         "zh": "简单描述你的工作背景。"},
+}
+
+ROLE_STAGES = {
+    "product_manager": {
+        "en": ["Research / Ideation", "MVP / Building", "Launched / Iterating", "Growth / Scaling", "Mature product"],
+        "zh": ["调研/构思", "MVP 开发中", "已上线/迭代中", "增长/规模化", "成熟产品"],
+    },
+    "founder_ceo": {
+        "en": ["Pre-seed / Idea", "Seed / Building team", "Series A / Growth", "Scaling", "Established"],
+        "zh": ["天使/想法阶段", "种子轮/组建团队", "A 轮/快速增长", "规模化扩张", "成熟公司"],
+    },
+    "engineer": {
+        "en": ["Prototyping", "Building v1", "Scaling / Optimization", "Maintenance", "Greenfield project"],
+        "zh": ["原型开发", "构建 v1", "扩展/优化", "维护/迭代", "全新项目"],
+    },
+    "growth_marketing": {
+        "en": ["Pre-launch / Building audience", "Early traction", "Scaling channels", "Optimizing / Mature"],
+        "zh": ["预发布/建立受众", "初始增长", "渠道规模化", "优化/成熟"],
+    },
+    "sales_bd": {
+        "en": ["Building pipeline", "First deals", "Scaling team", "Enterprise / Key accounts"],
+        "zh": ["建立管道", "完成首批成交", "扩展销售团队", "大客户/企业级"],
+    },
+    "ecommerce": {
+        "en": ["Selecting products / Sourcing", "Early sales", "Scaling operations", "Multi-channel / Mature"],
+        "zh": ["选品/供应链搭建", "初始销售", "运营规模化", "多渠道/成熟"],
+    },
+    "_default": {
+        "en": ["Early stage", "Growing", "Mature"],
+        "zh": ["早期阶段", "成长阶段", "成熟阶段"],
+    },
+}
+
+ROLE_TOOLS = {
+    "product_manager": [
+        {"en": "Figma",                      "zh": "Figma"},
+        {"en": "Jira / Linear",              "zh": "Jira / Linear"},
+        {"en": "Analytics (Mixpanel/Amplitude)", "zh": "数据分析 (Mixpanel/Amplitude)"},
+    ],
+    "engineer": [
+        {"en": "GitHub / GitLab",            "zh": "GitHub / GitLab"},
+        {"en": "VS Code / IDE",              "zh": "VS Code / IDE"},
+        {"en": "Docker / CI-CD",             "zh": "Docker / CI-CD"},
+    ],
+    "designer": [
+        {"en": "Figma",                      "zh": "Figma"},
+        {"en": "Sketch / Adobe CC",          "zh": "Sketch / Adobe CC"},
+    ],
+    "growth_marketing": [
+        {"en": "Google Analytics / GA4",     "zh": "Google Analytics / GA4"},
+        {"en": "SEO tools (Ahrefs/SEMrush)", "zh": "SEO 工具 (Ahrefs/SEMrush)"},
+        {"en": "Email (Mailchimp/etc)",      "zh": "邮件营销 (Mailchimp 等)"},
+        {"en": "Social media tools",         "zh": "社交媒体工具"},
+    ],
+    "sales_bd": [
+        {"en": "CRM (Salesforce/HubSpot)",   "zh": "CRM (Salesforce/HubSpot)"},
+    ],
+    "ecommerce": [
+        {"en": "Shopify / Platform tools",   "zh": "Shopify / 电商平台工具"},
+        {"en": "ERP / Inventory system",     "zh": "ERP / 库存系统"},
+    ],
+    "_general": [
+        {"en": "Notion",                     "zh": "Notion"},
+        {"en": "飞书 / Lark",                "zh": "飞书"},
+        {"en": "Slack / Discord",            "zh": "Slack / Discord"},
+        {"en": "Google Workspace",           "zh": "Google Workspace"},
+        {"en": "Microsoft 365",              "zh": "Microsoft 365"},
+        {"en": "钉钉",                       "zh": "钉钉"},
+    ],
+}
+
+DOMAIN_ACTIVITIES = {
+    "Product": {
+        "en": [
+            ("Writing PRDs / product specs", "PRD writing, product specs"),
+            ("User research / interviews", "user research, interviews"),
+            ("Feature prioritization / roadmap", "feature prioritization, roadmap"),
+            ("Product review / design review", "product review, design review"),
+            ("Metrics definition / dashboards", "metrics definition, dashboards"),
+        ],
+        "zh": [
+            ("写 PRD / 产品文档", "写 PRD、产品文档"),
+            ("用户调研 / 访谈", "用户调研、访谈"),
+            ("功能优先级 / 路线图", "功能优先级、路线图"),
+            ("产品评审 / 设计评审", "产品评审、设计评审"),
+            ("指标定义 / 数据看板", "指标定义、数据看板"),
+        ],
+    },
+    "Growth": {
+        "en": [
+            ("Growth strategy / user acquisition", "growth strategy, user acquisition"),
+            ("Content marketing / SEO", "content marketing, SEO"),
+            ("A/B testing / conversion optimization", "A/B testing, conversion optimization"),
+            ("KOL / channel partnerships", "KOL, channel partnerships"),
+            ("Community operations", "community operations"),
+        ],
+        "zh": [
+            ("增长策略 / 用户获取", "增长策略、用户获取"),
+            ("内容营销 / SEO", "内容营销、SEO"),
+            ("A/B 测试 / 转化优化", "A/B 测试、转化优化"),
+            ("KOL / 渠道合作", "KOL、渠道合作"),
+            ("社区运营", "社区运营"),
+        ],
+    },
+    "Competitors": {
+        "en": [
+            ("Competitive analysis / benchmarking", "competitive analysis, benchmarking"),
+            ("Market research / industry analysis", "market research, industry analysis"),
+            ("Positioning strategy / differentiation", "positioning strategy, differentiation"),
+        ],
+        "zh": [
+            ("竞品分析 / 对标研究", "竞品分析、对标研究"),
+            ("市场调研 / 行业分析", "市场调研、行业分析"),
+            ("定位策略 / 差异化", "定位策略、差异化"),
+        ],
+    },
+    "Sales": {
+        "en": [
+            ("Sales pipeline management", "sales pipeline management"),
+            ("Proposals / pitch writing", "proposals, pitch writing"),
+            ("Business negotiation / closing", "business negotiation, closing"),
+            ("Client visits / demos", "client visits, demos"),
+            ("CRM management", "CRM management"),
+        ],
+        "zh": [
+            ("销售管道管理", "销售管道管理"),
+            ("方案 / 提案撰写", "方案、提案撰写"),
+            ("商务谈判 / 成交", "商务谈判、成交"),
+            ("客户拜访 / Demo", "客户拜访、Demo"),
+            ("CRM 管理", "CRM 管理"),
+        ],
+    },
+    "Fundraising": {
+        "en": [
+            ("Fundraising strategy / investor outreach", "fundraising strategy, investor outreach"),
+            ("BP / Pitch Deck", "BP, pitch deck"),
+            ("Financial modeling / valuation", "financial modeling, valuation"),
+            ("Investor relations", "investor relations"),
+        ],
+        "zh": [
+            ("融资策略 / 投资人沟通", "融资策略、投资人沟通"),
+            ("BP / Pitch Deck", "BP、Pitch Deck"),
+            ("财务建模 / 估值", "财务建模、估值"),
+            ("投资人关系维护", "投资人关系维护"),
+        ],
+    },
+    "Hiring": {
+        "en": [
+            ("Recruiting / talent acquisition", "recruiting, talent acquisition"),
+            ("JD writing / interview design", "JD writing, interview design"),
+            ("Team building / culture", "team building, culture"),
+            ("Compensation / performance", "compensation, performance"),
+        ],
+        "zh": [
+            ("招聘 / 人才获取", "招聘、人才获取"),
+            ("JD 撰写 / 面试设计", "JD 撰写、面试设计"),
+            ("团队建设 / 文化", "团队建设、文化"),
+            ("薪酬 / 绩效体系", "薪酬、绩效体系"),
+        ],
+    },
+    "Finance": {
+        "en": [
+            ("Financial analysis / budgeting", "financial analysis, budgeting"),
+            ("Cash flow management", "cash flow management"),
+            ("Unit economics modeling", "unit economics modeling"),
+            ("Financial reporting", "financial reporting"),
+        ],
+        "zh": [
+            ("财务分析 / 预算", "财务分析、预算"),
+            ("现金流管理", "现金流管理"),
+            ("单位经济模型", "单位经济模型"),
+            ("财务报告", "财务报告"),
+        ],
+    },
+    "Operations": {
+        "en": [
+            ("Process optimization / efficiency", "process optimization, efficiency"),
+            ("OKR / goal management", "OKR, goal management"),
+            ("Project management / coordination", "project management, coordination"),
+            ("Supply chain / resource allocation", "supply chain, resource allocation"),
+        ],
+        "zh": [
+            ("流程优化 / 效率提升", "流程优化、效率提升"),
+            ("OKR / 目标管理", "OKR、目标管理"),
+            ("项目管理 / 协调", "项目管理、协调"),
+            ("供应链 / 资源调配", "供应链、资源调配"),
+        ],
+    },
+    "Customers": {
+        "en": [
+            ("Customer success / support", "customer success, support"),
+            ("User feedback / NPS", "user feedback, NPS"),
+            ("Customer lifecycle management", "customer lifecycle management"),
+            ("User segmentation / operations", "user segmentation, operations"),
+        ],
+        "zh": [
+            ("客户成功 / 支持", "客户成功、支持"),
+            ("用户反馈 / NPS", "用户反馈、NPS"),
+            ("客户生命周期管理", "客户生命周期管理"),
+            ("用户分层运营", "用户分层运营"),
+        ],
+    },
+    "Catalog": {
+        "en": [
+            ("Product selection / catalog management", "product selection, catalog management"),
+            ("Inventory / SKU management", "inventory, SKU management"),
+            ("Supplier management / procurement", "supplier management, procurement"),
+            ("Pricing strategy / promotions", "pricing strategy, promotions"),
+        ],
+        "zh": [
+            ("选品 / 商品管理", "选品、商品管理"),
+            ("库存 / SKU 管理", "库存、SKU 管理"),
+            ("供应商管理 / 采购", "供应商管理、采购"),
+            ("定价策略 / 促销", "定价策略、促销"),
+        ],
+    },
+    "Advertising": {
+        "en": [
+            ("Ad placement / channel management", "ad placement, channel management"),
+            ("Creative / copywriting", "creative, copywriting"),
+            ("ROAS optimization / analytics", "ROAS optimization, analytics"),
+            ("Asset management / testing", "asset management, testing"),
+        ],
+        "zh": [
+            ("广告投放 / 渠道管理", "广告投放、渠道管理"),
+            ("创意 / 文案制作", "创意、文案制作"),
+            ("ROAS 优化 / 分析", "ROAS 优化、分析"),
+            ("素材管理 / 测试", "素材管理、测试"),
+        ],
+    },
+    "_general": {
+        "en": [
+            ("Engineering / coding", "engineering, coding"),
+            ("Content creation / copywriting", "content creation, copywriting"),
+            ("Data analysis / reporting", "data analysis, reporting"),
+            ("Documentation / knowledge management", "documentation, knowledge management"),
+        ],
+        "zh": [
+            ("写代码 / 技术开发", "写代码、技术开发"),
+            ("内容创作 / 文案", "内容创作、文案"),
+            ("数据分析 / 报告", "数据分析、报告"),
+            ("文档整理 / 知识管理", "文档整理、知识管理"),
+        ],
+    },
+}
+
+
+# ── Static question definitions (Q0, Q1, Q8, Q9, Q10) ───────────────
 
 QUESTIONS = {
     "q0_lang": {
-        # Q0 is always in English
         "en": {
-            "prompt": "What language do you prefer to work in?",
+            "prompt": "What language do you prefer?",
             "guide": None,
             "options": {
                 "A": ("English", "en"),
                 "B": ("中文", "zh"),
-                "C": ("日本語", "ja"),
-                "D": ("Other (type your language)", None),
             },
         },
     },
@@ -56,61 +360,7 @@ QUESTIONS = {
             "guide": None,
         },
     },
-    "q2_role": {
-        "en": {
-            "prompt": "Tell me about your role and what you're working on.",
-            "guide": (
-                "To help Claude understand your context, try to include:\n"
-                "  · Your role (e.g., PM, developer, founder, researcher)\n"
-                "  · What product/company/project you're working on\n"
-                "  · Your team size or if you're solo\n\n"
-                '  Example: "I\'m a product manager at a startup building an AI browser\n'
-                '           called ego. Small team of 5, I handle product strategy and PRD writing."'
-            ),
-        },
-        "zh": {
-            "prompt": "你的角色是什么？在做什么产品/项目？",
-            "guide": (
-                "试着包含以下信息，帮助 Claude 更好理解你的工作背景：\n"
-                "  · 你的角色（产品经理、开发者、创始人、研究员…）\n"
-                "  · 你在做什么产品/公司/项目\n"
-                "  · 团队规模，或者你是独立工作\n\n"
-                '  例如："产品经理，在一个 5 人创业团队做一个叫 ego 的 AI 浏览器，\n'
-                '        我主要负责产品策略和 PRD 撰写。"'
-            ),
-        },
-    },
-    "q3_work": {
-        "en": {
-            "prompt": "What does a typical work week look like for you? (select all that apply)",
-            "guide": "Enter letters separated by commas (e.g., A,C,E):",
-            "options": {
-                "A": ("Writing PRDs / product specs", "PRD writing, product specs"),
-                "B": ("Competitive analysis / market research", "competitive analysis, market research"),
-                "C": ("Growth strategy / user acquisition", "growth strategy, user acquisition"),
-                "D": ("Engineering / coding", "engineering, coding"),
-                "E": ("Content writing / copywriting", "content writing, copywriting"),
-                "F": ("Data analysis / reporting", "data analysis, reporting"),
-                "G": ("Project / team management", "project management, team management"),
-            },
-            "multi_select": True,
-        },
-        "zh": {
-            "prompt": "你每周的工作内容大概是什么样的？（多选）",
-            "guide": "输入字母，用逗号分隔（如 A,C,E）：",
-            "options": {
-                "A": ("写 PRD / 产品文档", "写 PRD、产品文档"),
-                "B": ("竞品分析 / 市场调研", "竞品分析、市场调研"),
-                "C": ("增长策略 / 用户获取", "增长策略、用户获取"),
-                "D": ("写代码 / 技术开发", "写代码、技术开发"),
-                "E": ("内容创作 / 文案", "内容创作、文案"),
-                "F": ("数据分析 / 报告", "数据分析、报告"),
-                "G": ("项目管理 / 团队管理", "项目管理、团队管理"),
-            },
-            "multi_select": True,
-        },
-    },
-    "q4_style": {
+    "q8_style": {
         "en": {
             "prompt": "How do you want Claude to help you? What's your ideal collaboration style?",
             "guide": "Think about both WHAT and HOW:",
@@ -156,7 +406,7 @@ QUESTIONS = {
             },
         },
     },
-    "q5_output": {
+    "q9_output": {
         "en": {
             "prompt": "What output style do you prefer from Claude?",
             "guide": None,
@@ -194,15 +444,14 @@ QUESTIONS = {
             },
         },
     },
-    "q6_prefs": {
+    "q10_prefs": {
         "en": {
             "prompt": "Any specific preferences or things you want Claude to avoid? (optional, Enter to skip)",
             "guide": (
                 "This helps Claude match your personal style. For example:\n"
                 "  · Language/tone: 'Don't be too formal' or 'Use technical terms freely'\n"
                 "  · Format: 'I prefer bullet points over paragraphs' or 'Always use tables'\n"
-                "  · Things to avoid: 'Don't use corporate jargon' or 'Skip the pleasantries'\n"
-                "  · Tools you use: 'I work in Notion and Figma' or 'I use 飞书 for docs'"
+                "  · Things to avoid: 'Don't use corporate jargon' or 'Skip the pleasantries'"
             ),
         },
         "zh": {
@@ -211,8 +460,7 @@ QUESTIONS = {
                 "这些信息帮 Claude 匹配你的个人风格，比如：\n"
                 '  · 语言/语气："不要太正式" 或 "可以用专业术语"\n'
                 '  · 格式偏好："我喜欢用表格" 或 "给我要点列表而不是长段落"\n'
-                '  · 要避免的："不要用公司黑话" 或 "别用破折号连接句子"\n'
-                '  · 常用工具："我用 Notion 和飞书" 或 "代码在 GitHub 上"'
+                '  · 要避免的："不要用公司黑话" 或 "别用破折号连接句子"'
             ),
         },
     },
@@ -228,13 +476,14 @@ MESSAGES = {
         ),
         "intro": (
             "  Let's set up your profile so Claude can work with you better.\n"
-            "  This takes about 1-2 minutes. Press Enter to skip any question.\n"
+            "  This takes about 2-3 minutes. Press Enter to skip any question.\n"
             "  Press Ctrl+C to skip the entire setup."
         ),
         "lang_switched": "[Language set to English]",
         "custom_option": "E) Custom (type your own)",
+        "supplement_skip": "(Enter to skip)",
         "done_header": "✅ Setup complete! Files written:",
-        "done_profile": "   · _me/profile.md — role, product, work focus",
+        "done_profile": "   · _me/profile.md — role, stage, product, work focus",
         "done_style": "   · _me/writing-style.md — collaboration style, expression preferences",
         "done_prefs": "   · _me/preferences.md — tools, format preferences",
         "done_bootstrap": (
@@ -252,13 +501,14 @@ MESSAGES = {
         ),
         "intro": (
             "  让我们设置你的个人档案，这样 Claude 能更好地和你协作。\n"
-            "  大约需要 1-2 分钟，按回车可以跳过任何问题。\n"
+            "  大约需要 2-3 分钟，按回车可以跳过任何问题。\n"
             "  按 Ctrl+C 跳过整个设置。"
         ),
         "lang_switched": "[语言已切换为中文]",
         "custom_option": "E) 自定义（输入你自己的描述）",
+        "supplement_skip": "（回车跳过）",
         "done_header": "✅ 配置完成！已写入：",
-        "done_profile": "   · _me/profile.md — 角色、产品、工作重心",
+        "done_profile": "   · _me/profile.md — 角色、阶段、产品、工作重心",
         "done_style": "   · _me/writing-style.md — 协作风格、表达偏好",
         "done_prefs": "   · _me/preferences.md — 工具、格式偏好",
         "done_bootstrap": (
@@ -342,6 +592,8 @@ OUTPUT_STYLES = {
 }
 
 
+# ── CLI helpers ────────────────────────────────────────────────────────
+
 def _get_q(question_key: str, lang: str) -> dict:
     """Get question definition for a language, with English fallback."""
     q = QUESTIONS[question_key]
@@ -394,14 +646,12 @@ def _ask_options(prompt: str, guide: Optional[str], options: dict,
 
     # Treat as custom text if it's E or any non-option input
     if answer == "E":
-        # Ask for custom input
         try:
             custom = input("  > ").strip()
         except EOFError:
             custom = ""
         return ("E", custom)
 
-    # User typed something that's not A-E, treat as custom text
     return ("E", answer)
 
 
@@ -435,7 +685,6 @@ def _ask_multi_select(prompt: str, guide: Optional[str], options: dict,
         if part in options:
             selected.append(options[part][1])
         else:
-            # Treat as request for custom input
             try:
                 custom = input("  > ").strip()
                 if custom:
@@ -446,29 +695,264 @@ def _ask_multi_select(prompt: str, guide: Optional[str], options: dict,
     return selected
 
 
+def _ask_multi_with_supplement(prompt: str, guide: Optional[str], options: dict,
+                               supplement_prompt: str, lang: str) -> tuple:
+    """Multi-select + supplement text. Returns (selected_keys, selected_values, supplement_text).
+
+    selected_keys: list of option keys (e.g. ["A", "C"])
+    selected_values: list of mapped values
+    supplement_text: additional free text from user
+    """
+    print()
+    print(f"  {prompt}")
+    if guide:
+        print(f"\n      {guide}")
+    print()
+    for key, (label, _value) in options.items():
+        print(f"      {key}) {label}")
+    print()
+
+    try:
+        answer = input("> ").strip().upper()
+    except EOFError:
+        return ([], [], "")
+
+    if not answer:
+        return ([], [], "")
+
+    selected_keys = []
+    selected_values = []
+    parts = [p.strip() for p in answer.replace(" ", ",").split(",") if p.strip()]
+    for part in parts:
+        if part in options:
+            selected_keys.append(part)
+            selected_values.append(options[part][1])
+
+    # Supplement prompt
+    supplement = ""
+    if supplement_prompt:
+        print()
+        skip_hint = MESSAGES.get(lang, MESSAGES["en"]).get("supplement_skip", "(Enter to skip)")
+        print(f"  {supplement_prompt} {skip_hint}")
+        try:
+            supplement = input("> ").strip()
+        except EOFError:
+            supplement = ""
+
+    return (selected_keys, selected_values, supplement)
+
+
+def _ask_single_with_supplement(prompt: str, guide: Optional[str], options: dict,
+                                supplement_prompt: str, lang: str) -> tuple:
+    """Single-select + supplement text. Returns (selected_key, selected_value, supplement_text)."""
+    print()
+    print(f"  {prompt}")
+    if guide:
+        print(f"\n      {guide}")
+    print()
+    for key, (label, _value) in options.items():
+        print(f"      {key}) {label}")
+    print()
+
+    try:
+        answer = input("> ").strip().upper()
+    except EOFError:
+        return ("", "", "")
+
+    if not answer:
+        return ("", "", "")
+
+    selected_key = ""
+    selected_value = ""
+    if answer in options:
+        selected_key = answer
+        selected_value = options[answer][1]
+
+    # Supplement prompt
+    supplement = ""
+    if supplement_prompt:
+        print()
+        skip_hint = MESSAGES.get(lang, MESSAGES["en"]).get("supplement_skip", "(Enter to skip)")
+        print(f"  {supplement_prompt} {skip_hint}")
+        try:
+            supplement = input("> ").strip()
+        except EOFError:
+            supplement = ""
+
+    return (selected_key, selected_value, supplement)
+
+
+# ── Dynamic option builders ────────────────────────────────────────────
+
+def _build_context_guide(roles: list, lang: str) -> str:
+    """Build combined Q3 guide from selected roles."""
+    guides = []
+    for role in roles:
+        guide_data = ROLE_CONTEXT_GUIDE.get(role, ROLE_CONTEXT_GUIDE["_default"])
+        text = guide_data.get(lang, guide_data.get("en", ""))
+        if text and text not in guides:
+            guides.append(text)
+    if not guides:
+        fallback = ROLE_CONTEXT_GUIDE["_default"]
+        guides.append(fallback.get(lang, fallback.get("en", "")))
+    return "\n  ".join(guides)
+
+
+def _build_stage_options(roles: list, lang: str) -> dict:
+    """Build stage options from the highest-priority role.
+
+    Priority: founder_ceo > product_manager > others (first match).
+    """
+    priority_order = ["founder_ceo", "product_manager", "engineer",
+                      "growth_marketing", "sales_bd", "ecommerce"]
+    chosen_role = None
+    for pri_role in priority_order:
+        if pri_role in roles:
+            chosen_role = pri_role
+            break
+    if not chosen_role:
+        chosen_role = roles[0] if roles else None
+
+    stage_data = ROLE_STAGES.get(chosen_role, ROLE_STAGES["_default"])
+    stages = stage_data.get(lang, stage_data.get("en", []))
+
+    options = {}
+    for i, stage in enumerate(stages):
+        key = chr(ord("A") + i)
+        options[key] = (stage, stage)
+    return options
+
+
+def _build_suggested_domains(roles: list) -> list:
+    """Build union of suggested domains for the selected roles."""
+    suggested = []
+    for role in roles:
+        for domain in ROLE_DOMAIN_MAP.get(role, []):
+            if domain not in suggested:
+                suggested.append(domain)
+    return suggested
+
+
+def _build_domain_options(suggested: list, lang: str) -> dict:
+    """Build domain options with suggested ones marked."""
+    domain_labels = {
+        "Product":      {"en": "Product",      "zh": "产品"},
+        "Growth":       {"en": "Growth",        "zh": "增长"},
+        "Competitors":  {"en": "Competitors",   "zh": "竞品"},
+        "Sales":        {"en": "Sales",         "zh": "销售"},
+        "Fundraising":  {"en": "Fundraising",   "zh": "融资"},
+        "Hiring":       {"en": "Hiring",        "zh": "招聘"},
+        "Finance":      {"en": "Finance",       "zh": "财务"},
+        "Operations":   {"en": "Operations",    "zh": "运营"},
+        "Customers":    {"en": "Customers",     "zh": "客户"},
+        "Catalog":      {"en": "Catalog",       "zh": "商品"},
+        "Advertising":  {"en": "Advertising",   "zh": "广告"},
+    }
+    options = {}
+    for i, domain in enumerate(ALL_DOMAINS):
+        key = chr(ord("A") + i)
+        label_data = domain_labels.get(domain, {"en": domain, "zh": domain})
+        label = label_data.get(lang, domain)
+        if domain in suggested:
+            star = " ★" if lang == "en" else " ★"
+            label = f"{label}{star}"
+        options[key] = (label, domain)
+    return options
+
+
+def _build_activities_for_domains(domains: list, lang: str) -> dict:
+    """Build activity options from selected domains + _general, deduped."""
+    seen_values = set()
+    options = {}
+    idx = 0
+
+    for domain in domains:
+        activities = DOMAIN_ACTIVITIES.get(domain, {}).get(lang, [])
+        for label, value in activities:
+            if value not in seen_values:
+                seen_values.add(value)
+                key = chr(ord("A") + idx)
+                options[key] = (label, value)
+                idx += 1
+                if idx >= 20:  # max letters
+                    break
+        if idx >= 20:
+            break
+
+    # Add _general activities
+    general = DOMAIN_ACTIVITIES.get("_general", {}).get(lang, [])
+    for label, value in general:
+        if value not in seen_values and idx < 20:
+            seen_values.add(value)
+            key = chr(ord("A") + idx)
+            options[key] = (label, value)
+            idx += 1
+
+    return options
+
+
+def _build_tools_for_roles(roles: list, lang: str) -> dict:
+    """Build tool options from selected roles + _general, deduped."""
+    seen_labels = set()
+    options = {}
+    idx = 0
+
+    # Role-specific tools first
+    for role in roles:
+        tools = ROLE_TOOLS.get(role, [])
+        for tool in tools:
+            label = tool.get(lang, tool.get("en", ""))
+            if label not in seen_labels and idx < 20:
+                seen_labels.add(label)
+                key = chr(ord("A") + idx)
+                options[key] = (label, label)
+                idx += 1
+
+    # General tools
+    for tool in ROLE_TOOLS.get("_general", []):
+        label = tool.get(lang, tool.get("en", ""))
+        if label not in seen_labels and idx < 20:
+            seen_labels.add(label)
+            key = chr(ord("A") + idx)
+            options[key] = (label, label)
+            idx += 1
+
+    return options
+
+
 # ── Core functions ─────────────────────────────────────────────────────
 
 def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
-    """Run the interactive onboarding interview.
+    """Run the interactive onboarding interview (Q0-Q10 dynamic cascade).
 
     Args:
         install_dir: PMS install directory
         user_name: Pre-provided name (from --name flag), skips Q1 if set
 
     Returns:
-        dict with keys:
-            language, name, role_and_context, work_activities,
-            collaboration_style, preferences_and_tools,
-            completed, skipped
+        dict (v2 seeds) with keys:
+            version, language, name, roles, roles_supplement, role_context,
+            stage, stage_supplement, domains, work_activities, tools,
+            tools_supplement, collaboration_style, output_style,
+            preferences_and_tools, role_and_context, completed, skipped
     """
     seeds = {
+        "version": 2,
         "language": "en",
         "name": user_name,
-        "role_and_context": "",
+        "roles": [],
+        "roles_supplement": "",
+        "role_context": "",
+        "stage": "",
+        "stage_supplement": "",
+        "domains": [],
         "work_activities": "",
+        "tools": [],
+        "tools_supplement": "",
         "collaboration_style": "",
         "output_style": "",
         "preferences_and_tools": "",
+        "role_and_context": "",
         "completed": False,
         "skipped": False,
     }
@@ -478,93 +962,211 @@ def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
         seeds["skipped"] = True
         return seeds
 
+    total_qs = 10
+
     try:
         # Show header (always English)
         print()
         print(MESSAGES["en"]["header"])
         print(MESSAGES["en"]["intro"])
 
-        # Q0: Language (always English)
+        # ── Q0: Language (always English) ─────────────────────────
         q0 = _get_q("q0_lang", "en")
         _key, lang_value = _ask_options(
-            f"[0/5] {q0['prompt']}",
+            f"[0/{total_qs}] {q0['prompt']}",
             q0.get("guide"),
             q0["options"],
-            custom_label="E) Other (type your language)",
+            custom_label="",  # no custom option
         )
-
-        if lang_value is None:
-            # User chose D (Other) — _ask_options would have prompted
-            lang = _key  # the custom text
-            if not lang:
-                lang = "en"
-        elif lang_value:
-            lang = lang_value
-        else:
-            lang = "en"  # default
-
+        lang = lang_value if lang_value else "en"
         seeds["language"] = lang
 
-        # Use the selected language for messages
         msg_lang = lang if lang in MESSAGES else "en"
         print()
         print(f"  {MESSAGES[msg_lang]['lang_switched']}")
 
-        # Total questions counter (0-indexed, Q0 was 0)
         q_num = 1
-        total_qs = 6
 
-        # Q1: Name (skip if already provided)
+        # ── Q1: Name ─────────────────────────────────────────────
         if not user_name:
             q1 = _get_q("q1_name", lang)
             answer = _ask(f"[{q_num}/{total_qs}] {q1['prompt']}", q1.get("guide"))
             if answer:
                 seeds["name"] = answer
-            q_num += 1
         else:
             seeds["name"] = user_name
-            q_num += 1
-
-        # Q2: Role and context
-        q2 = _get_q("q2_role", lang)
-        answer = _ask(f"[{q_num}/{total_qs}] {q2['prompt']}", q2.get("guide"))
-        if answer:
-            seeds["role_and_context"] = answer
         q_num += 1
 
-        # Q3: Work activities (multi-select)
-        q3 = _get_q("q3_work", lang)
-        custom_label = "H) Other" if lang != "zh" else "H) 其他（自定义）"
-        selections = _ask_multi_select(
-            f"[{q_num}/{total_qs}] {q3['prompt']}",
-            q3.get("guide"),
-            q3["options"],
-            custom_label=custom_label,
+        # ── Q2: Role (multi-select + supplement) ─────────────────
+        role_options = {}
+        for i, (role_key, role_data) in enumerate(ROLES.items()):
+            letter = chr(ord("A") + i)
+            label = role_data.get(lang, role_data.get("en", role_key))
+            role_options[letter] = (label, role_key)
+
+        role_prompt = {
+            "en": "What's your role? (multi-select, e.g. A,F)",
+            "zh": "你的角色是什么？（多选，如 A,F）",
+        }
+        role_supplement_prompt = {
+            "en": "If the above isn't quite right, describe your actual role:",
+            "zh": "如果以上不完全准确，描述你的实际角色：",
+        }
+        guide = {
+            "en": "Enter letters separated by commas:",
+            "zh": "输入字母，用逗号分隔：",
+        }
+
+        _keys, role_values, role_supplement = _ask_multi_with_supplement(
+            f"[{q_num}/{total_qs}] {role_prompt.get(lang, role_prompt['en'])}",
+            guide.get(lang, guide["en"]),
+            role_options,
+            role_supplement_prompt.get(lang, role_supplement_prompt["en"]),
+            lang,
         )
-        if selections:
-            seeds["work_activities"] = ", ".join(selections)
+        seeds["roles"] = role_values
+        seeds["roles_supplement"] = role_supplement
         q_num += 1
 
-        # Q4: Collaboration style
-        q4 = _get_q("q4_style", lang)
+        # ── Q3: Work background (free text, role-driven guide) ───
+        context_guide = _build_context_guide(role_values, lang)
+        context_prompt = {
+            "en": "Tell me about your work context.",
+            "zh": "简单描述你的工作背景。",
+        }
+        answer = _ask(
+            f"[{q_num}/{total_qs}] {context_prompt.get(lang, context_prompt['en'])}",
+            context_guide,
+        )
+        if answer:
+            seeds["role_context"] = answer
+        q_num += 1
+
+        # ── Q4: Current stage (single-select + supplement) ───────
+        stage_options = _build_stage_options(role_values, lang)
+        stage_prompt = {
+            "en": "What stage are you at?",
+            "zh": "你目前处于什么阶段？",
+        }
+        stage_supplement_prompt = {
+            "en": "Anything to add about your current status?",
+            "zh": "补充当前状态：",
+        }
+        _key, stage_value, stage_supplement = _ask_single_with_supplement(
+            f"[{q_num}/{total_qs}] {stage_prompt.get(lang, stage_prompt['en'])}",
+            None,
+            stage_options,
+            stage_supplement_prompt.get(lang, stage_supplement_prompt["en"]),
+            lang,
+        )
+        if stage_value:
+            seeds["stage"] = stage_value
+        seeds["stage_supplement"] = stage_supplement
+        q_num += 1
+
+        # ── Q5: Domains (multi-select + supplement) ──────────────
+        suggested = _build_suggested_domains(role_values)
+        domain_options = _build_domain_options(suggested, lang)
+        domain_prompt = {
+            "en": "Which work areas do you need? (★ = recommended for your role)",
+            "zh": "你的工作涉及哪些领域？（★ = 根据角色推荐）",
+        }
+        domain_guide = {
+            "en": "Enter letters separated by commas (e.g. A,C,E):",
+            "zh": "输入字母，用逗号分隔（如 A,C,E）：",
+        }
+        domain_supplement_prompt = {
+            "en": "Any other areas?",
+            "zh": "还有什么领域？",
+        }
+        _keys, domain_values, domain_supplement = _ask_multi_with_supplement(
+            f"[{q_num}/{total_qs}] {domain_prompt.get(lang, domain_prompt['en'])}",
+            domain_guide.get(lang, domain_guide["en"]),
+            domain_options,
+            domain_supplement_prompt.get(lang, domain_supplement_prompt["en"]),
+            lang,
+        )
+        if domain_values:
+            seeds["domains"] = domain_values
+        elif suggested:
+            # Default to suggested if user skipped
+            seeds["domains"] = suggested
+        q_num += 1
+
+        # ── Q6: Work activities (multi-select + supplement) ──────
+        chosen_domains = seeds["domains"] if seeds["domains"] else suggested
+        activity_options = _build_activities_for_domains(chosen_domains, lang)
+        activity_prompt = {
+            "en": "What do you do in a typical week? (multi-select)",
+            "zh": "你每周的工作内容？（多选）",
+        }
+        activity_guide = {
+            "en": "Enter letters separated by commas:",
+            "zh": "输入字母，用逗号分隔：",
+        }
+        activity_supplement_prompt = {
+            "en": "Anything else you do regularly?",
+            "zh": "还有什么常做的事？",
+        }
+        _keys, activity_values, activity_supplement = _ask_multi_with_supplement(
+            f"[{q_num}/{total_qs}] {activity_prompt.get(lang, activity_prompt['en'])}",
+            activity_guide.get(lang, activity_guide["en"]),
+            activity_options,
+            activity_supplement_prompt.get(lang, activity_supplement_prompt["en"]),
+            lang,
+        )
+        # Combine selected + supplement
+        all_activities = list(activity_values)
+        if activity_supplement:
+            all_activities.append(activity_supplement)
+        seeds["work_activities"] = ", ".join(all_activities)
+        q_num += 1
+
+        # ── Q7: Tools (multi-select + supplement) ────────────────
+        tool_options = _build_tools_for_roles(role_values, lang)
+        tool_prompt = {
+            "en": "What tools do you use? (multi-select)",
+            "zh": "你常用什么工具？（多选）",
+        }
+        tool_guide = {
+            "en": "Enter letters separated by commas:",
+            "zh": "输入字母，用逗号分隔：",
+        }
+        tool_supplement_prompt = {
+            "en": "Any other tools?",
+            "zh": "还用什么工具？",
+        }
+        _keys, tool_values, tool_supplement = _ask_multi_with_supplement(
+            f"[{q_num}/{total_qs}] {tool_prompt.get(lang, tool_prompt['en'])}",
+            tool_guide.get(lang, tool_guide["en"]),
+            tool_options,
+            tool_supplement_prompt.get(lang, tool_supplement_prompt["en"]),
+            lang,
+        )
+        seeds["tools"] = list(tool_values)
+        seeds["tools_supplement"] = tool_supplement
+        q_num += 1
+
+        # ── Q8: Collaboration style ─────────────────────────────
+        q8 = _get_q("q8_style", lang)
         custom_label = MESSAGES[msg_lang].get("custom_option", "E) Custom")
         _key, style_value = _ask_options(
-            f"[{q_num}/{total_qs}] {q4['prompt']}",
-            q4.get("guide"),
-            q4["options"],
+            f"[{q_num}/{total_qs}] {q8['prompt']}",
+            q8.get("guide"),
+            q8["options"],
             custom_label=custom_label,
         )
         if style_value:
             seeds["collaboration_style"] = style_value
         q_num += 1
 
-        # Q5: Output style
-        q5 = _get_q("q5_output", lang)
+        # ── Q9: Output style ────────────────────────────────────
+        q9 = _get_q("q9_output", lang)
         custom_label = MESSAGES[msg_lang].get("custom_option", "E) Custom")
         _key, output_value = _ask_options(
-            f"[{q_num}/{total_qs}] {q5['prompt']}",
-            q5.get("guide"),
-            q5["options"],
+            f"[{q_num}/{total_qs}] {q9['prompt']}",
+            q9.get("guide"),
+            q9["options"],
             custom_label=custom_label,
         )
         if output_value:
@@ -573,11 +1175,14 @@ def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
             seeds["output_style"] = "default"
         q_num += 1
 
-        # Q6: Preferences and tools
-        q6 = _get_q("q6_prefs", lang)
-        answer = _ask(f"[{q_num}/{total_qs}] {q6['prompt']}", q6.get("guide"))
+        # ── Q10: Preferences and taboos ──────────────────────────
+        q10 = _get_q("q10_prefs", lang)
+        answer = _ask(f"[{q_num}/{total_qs}] {q10['prompt']}", q10.get("guide"))
         if answer:
             seeds["preferences_and_tools"] = answer
+
+        # ── Auto-generate role_and_context (compat field) ────────
+        seeds["role_and_context"] = _build_role_and_context(seeds, lang)
 
         seeds["completed"] = True
 
@@ -589,27 +1194,62 @@ def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
     return seeds
 
 
+def _build_role_and_context(seeds: dict, lang: str) -> str:
+    """Auto-generate the legacy role_and_context field from v2 seeds."""
+    parts = []
+    sep = "，" if lang == "zh" else ", "
+
+    # Role labels
+    role_labels = []
+    for role_key in seeds.get("roles", []):
+        role_data = ROLES.get(role_key, {})
+        label = role_data.get(lang, role_data.get("en", role_key))
+        role_labels.append(label)
+
+    if role_labels:
+        parts.append(" / ".join(role_labels))
+
+    supplement = seeds.get("roles_supplement", "")
+    if supplement:
+        parts.append(f"（{supplement}）" if lang == "zh" else f"({supplement})")
+
+    context = seeds.get("role_context", "")
+    if context:
+        parts.append(context)
+
+    return sep.join(parts) if parts else ""
+
+
+# ── File writers ───────────────────────────────────────────────────────
+
 def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
     """Write onboarding answers directly to _me/*.md files.
 
+    Supports both v1 (flat) and v2 (structured) seeds formats.
     Only writes to files that are still at template defaults (using is_at_default).
-    Replaces TBD placeholders with user's answers while preserving markdown structure.
     """
     me_dir = install_dir / "_me"
     if not me_dir.exists():
-        return
+        return []
 
     written_files = []
+    is_v2 = seeds.get("version", 1) >= 2
 
     # Check which fields have content
     has_name = bool(seeds.get("name"))
     has_role = bool(seeds.get("role_and_context"))
+    has_roles = bool(seeds.get("roles"))
+    has_stage = bool(seeds.get("stage"))
+    has_context = bool(seeds.get("role_context"))
     has_work = bool(seeds.get("work_activities"))
     has_style = bool(seeds.get("collaboration_style"))
     has_output = bool(seeds.get("output_style"))
     has_prefs = bool(seeds.get("preferences_and_tools"))
+    has_tools = bool(seeds.get("tools"))
+    has_domains = bool(seeds.get("domains"))
 
-    has_anything = has_name or has_role or has_work or has_style or has_output or has_prefs
+    has_anything = (has_name or has_role or has_roles or has_work
+                    or has_style or has_output or has_prefs or has_tools)
 
     if not has_anything:
         return written_files
@@ -621,10 +1261,9 @@ def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
             content = profile_path.read_text(encoding="utf-8")
             modified = False
 
+            # Name
             if has_name:
-                # Replace name placeholder
                 for pattern in ["TBD", "待补充"]:
-                    # Find the name line and replace first TBD
                     for marker in [f"- 姓名：{pattern}", f"- Name: {pattern}"]:
                         if marker in content:
                             content = content.replace(
@@ -635,37 +1274,93 @@ def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
                             modified = True
                             break
 
-            if has_role:
-                role_text = seeds["role_and_context"]
-                # Try to extract role for the role field
-                role_label = _extract_simple_role(role_text, lang)
-                if role_label:
-                    for marker in ["- 角色：TBD", "- Role: TBD",
-                                   "- 角色：待补充", "- Role: 待补充",
-                                   "- 角色：\n", "- Role: \n",
-                                   "- 角色：", "- Role: "]:
-                        if marker in content:
-                            # Handle markers that end with newline vs end of field
-                            if marker.endswith("\n"):
-                                replacement = marker.rstrip("\n").rsplit("：", 1)[0] + "：" + role_label + "\n" \
-                                    if "：" in marker else marker.rstrip("\n").rsplit(": ", 1)[0] + ": " + role_label + "\n"
+            # Role — v2 uses structured roles, v1 uses text extraction
+            if is_v2 and has_roles:
+                role_labels = []
+                for role_key in seeds["roles"]:
+                    role_data = ROLES.get(role_key, {})
+                    label = role_data.get(lang, role_data.get("en", role_key))
+                    role_labels.append(label)
+                role_label = " / ".join(role_labels)
+                supplement = seeds.get("roles_supplement", "")
+                if supplement:
+                    role_label += f"（{supplement}）" if lang == "zh" else f" ({supplement})"
+            elif has_role:
+                role_label = _extract_simple_role(seeds["role_and_context"], lang)
+            else:
+                role_label = ""
+
+            if role_label:
+                for marker in ["- 角色：TBD", "- Role: TBD",
+                               "- 角色：待补充", "- Role: 待补充",
+                               "- 角色：\n", "- Role: \n",
+                               "- 角色：", "- Role: "]:
+                    if marker in content:
+                        if marker.endswith("\n"):
+                            if "：" in marker:
+                                replacement = marker.rstrip("\n").rsplit("：", 1)[0] + "：" + role_label + "\n"
                             else:
-                                sep = "：" if "：" in marker else ": "
-                                replacement = marker.split(sep)[0] + sep + role_label
-                            content = content.replace(marker, replacement, 1)
+                                replacement = marker.rstrip("\n").rsplit(": ", 1)[0] + ": " + role_label + "\n"
+                        else:
+                            sep = "：" if "：" in marker else ": "
+                            replacement = marker.split(sep)[0] + sep + role_label
+                        content = content.replace(marker, replacement, 1)
+                        modified = True
+                        break
+
+            # Stage — v2 only
+            if is_v2 and has_stage:
+                stage_text = seeds["stage"]
+                supplement = seeds.get("stage_supplement", "")
+                if supplement:
+                    stage_text += f"（{supplement}）" if lang == "zh" else f" ({supplement})"
+                for marker in ["- 当前阶段：\n", "- Current Stage: \n",
+                               "- 当前阶段：", "- Current Stage: "]:
+                    if marker in content:
+                        if marker.endswith("\n"):
+                            if "：" in marker:
+                                replacement = marker.rstrip("\n").rsplit("：", 1)[0] + "：" + stage_text + "\n"
+                            else:
+                                replacement = marker.rstrip("\n").rsplit(": ", 1)[0] + ": " + stage_text + "\n"
+                        else:
+                            sep = "：" if "：" in marker else ": "
+                            replacement = marker.split(sep)[0] + sep + stage_text
+                        content = content.replace(marker, replacement, 1)
+                        modified = True
+                        break
+
+            # Projects — v2 uses role_context
+            project_text = ""
+            if is_v2 and has_context:
+                project_text = seeds["role_context"]
+            elif has_role:
+                project_text = seeds["role_and_context"]
+
+            if project_text:
+                for section_header in ["## 产品与项目", "## Products & Projects"]:
+                    if section_header in content:
+                        idx = content.index(section_header)
+                        # Find the placeholder area after the comment
+                        rest = content[idx:]
+                        # Look for empty placeholder after the section
+                        import re
+                        pattern = re.escape(section_header) + r'\n<!-- .*? -->\n\n'
+                        match = re.search(pattern, rest)
+                        if match:
+                            old = match.group()
+                            new = old + f"- {project_text}\n"
+                            content = content[:idx] + rest.replace(old, new, 1)
                             modified = True
                             break
 
+            # Work focus
             if has_work:
-                # Replace work focus TBD
                 for marker in ["- TBD", "- 待补充"]:
-                    # Find work focus section and replace
                     for section_header in ["## 当前工作重心", "## Current Work Focus"]:
                         if section_header in content:
                             idx = content.index(section_header)
                             rest = content[idx:]
                             if marker in rest:
-                                # Replace first TBD after the header
                                 parts = rest.split(marker, 1)
                                 if len(parts) == 2:
                                     content = (
@@ -690,7 +1385,7 @@ def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
             content = style_path.read_text(encoding="utf-8")
             modified = False
 
-            # Determine one-line summary: output_style takes priority, collaboration_style as fallback
+            # Determine one-line summary
             summary_text = ""
             if has_output:
                 output_key = seeds["output_style"]
@@ -724,8 +1419,7 @@ def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
                             modified = True
                             break
 
-            # Expression preferences: output_style provides structured content,
-            # user's free-text prefs are appended
+            # Expression preferences
             import re
             expr_prefs_parts = []
             if has_output:
@@ -762,29 +1456,37 @@ def write_seeds_to_files(install_dir: Path, seeds: dict, lang: str = "en"):
             content = prefs_path.read_text(encoding="utf-8")
             modified = False
 
-            if has_prefs:
-                prefs_text = seeds["preferences_and_tools"]
-                # Replace TBD in tool preferences section
+            # Tool preferences — v2 uses structured tools array
+            import re
+            tools_text = ""
+            if is_v2 and has_tools:
+                tool_list = list(seeds["tools"])
+                supplement = seeds.get("tools_supplement", "")
+                if supplement:
+                    tool_list.append(supplement)
+                tools_text = ", ".join(tool_list)
+            elif has_prefs:
+                tools_text = seeds["preferences_and_tools"]
+
+            if tools_text:
                 for section_header in ["## 工具偏好", "## Tool Preferences"]:
                     if section_header in content:
-                        import re
                         pattern = re.escape(section_header) + r'\n\n- (?:TBD|待补充)'
                         match = re.search(pattern, content)
                         if match:
                             content = content.replace(
                                 match.group(),
-                                f"{section_header}\n\n- {prefs_text}",
+                                f"{section_header}\n\n- {tools_text}",
                                 1,
                             )
                             modified = True
                             break
 
+            # Work preferences
             if has_work:
                 work_text = seeds["work_activities"]
-                # Replace TBD in work preferences
                 for section_header in ["## 工作偏好", "## Work Preferences"]:
                     if section_header in content:
-                        import re
                         pattern = re.escape(section_header) + r'\n\n- (?:TBD|待补充)'
                         match = re.search(pattern, content)
                         if match:
@@ -818,7 +1520,7 @@ def save_seeds_file(install_dir: Path, seeds: dict):
 
 
 def _extract_simple_role(text: str, lang: str) -> str:
-    """Extract a role label from user's free-text description."""
+    """Extract a role label from user's free-text description (v1 fallback)."""
     text_lower = text.lower()
 
     role_patterns = {
@@ -828,6 +1530,10 @@ def _extract_simple_role(text: str, lang: str) -> str:
         "data_analyst": ["data analyst", "data scientist", "数据分析", "数据"],
         "founder": ["founder", "ceo", "cto", "co-founder", "创始人", "创业"],
         "researcher": ["researcher", "research", "研究员", "研究"],
+        "sales": ["sales", "bd", "business development", "销售", "商务"],
+        "marketing": ["marketing", "growth", "市场", "增长", "运营"],
+        "operations": ["operations", "ops", "运营管理"],
+        "ecommerce": ["ecommerce", "e-commerce", "电商", "店铺"],
     }
 
     role_labels = {
@@ -837,6 +1543,10 @@ def _extract_simple_role(text: str, lang: str) -> str:
         "data_analyst": "数据分析师" if lang == "zh" else "Data Analyst",
         "founder": "创始人/创业者" if lang == "zh" else "Founder / Entrepreneur",
         "researcher": "研究员" if lang == "zh" else "Researcher",
+        "sales": "销售/商务" if lang == "zh" else "Sales / Business Dev",
+        "marketing": "增长/市场" if lang == "zh" else "Growth / Marketing",
+        "operations": "运营" if lang == "zh" else "Operations",
+        "ecommerce": "电商" if lang == "zh" else "E-commerce",
     }
 
     for role_key, patterns in role_patterns.items():
@@ -852,11 +1562,10 @@ def print_results(seeds: dict, lang: str = "en"):
     msg_lang = lang if lang in MESSAGES else "en"
     msgs = MESSAGES[msg_lang]
 
-    has_anything = any(
-        seeds.get(k)
-        for k in ("name", "role_and_context", "work_activities",
-                   "collaboration_style", "output_style", "preferences_and_tools")
-    )
+    check_keys = ("name", "role_and_context", "roles", "work_activities",
+                  "collaboration_style", "output_style", "preferences_and_tools",
+                  "tools", "domains")
+    has_anything = any(seeds.get(k) for k in check_keys)
 
     if seeds.get("skipped"):
         print(msgs["skipped"])
@@ -868,10 +1577,10 @@ def print_results(seeds: dict, lang: str = "en"):
 
     print()
     print(msgs["done_header"])
-    if seeds.get("name") or seeds.get("role_and_context") or seeds.get("work_activities"):
+    if seeds.get("name") or seeds.get("roles") or seeds.get("role_and_context") or seeds.get("work_activities"):
         print(msgs["done_profile"])
     if seeds.get("collaboration_style") or seeds.get("output_style") or seeds.get("preferences_and_tools"):
         print(msgs["done_style"])
-    if seeds.get("preferences_and_tools") or seeds.get("work_activities"):
+    if seeds.get("tools") or seeds.get("preferences_and_tools") or seeds.get("work_activities"):
         print(msgs["done_prefs"])
     print(msgs["done_bootstrap"])
