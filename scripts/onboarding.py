@@ -82,26 +82,32 @@ QUESTIONS = {
     },
     "q3_work": {
         "en": {
-            "prompt": "What does a typical work week look like for you?",
-            "guide": (
-                "Describe the tasks you spend most time on. Be specific:\n"
-                "  · What types of documents do you write? (PRDs, specs, reports, proposals)\n"
-                "  · What decisions do you make? (feature prioritization, growth strategy, architecture)\n"
-                "  · What do you research or analyze? (competitors, user data, market trends)\n\n"
-                '  Example: "Most of my week is writing PRDs, doing competitive analysis,\n'
-                '           and planning growth strategies. I also review engineering specs."'
-            ),
+            "prompt": "What does a typical work week look like for you? (select all that apply)",
+            "guide": "Enter letters separated by commas (e.g., A,C,E):",
+            "options": {
+                "A": ("Writing PRDs / product specs", "PRD writing, product specs"),
+                "B": ("Competitive analysis / market research", "competitive analysis, market research"),
+                "C": ("Growth strategy / user acquisition", "growth strategy, user acquisition"),
+                "D": ("Engineering / coding", "engineering, coding"),
+                "E": ("Content writing / copywriting", "content writing, copywriting"),
+                "F": ("Data analysis / reporting", "data analysis, reporting"),
+                "G": ("Project / team management", "project management, team management"),
+            },
+            "multi_select": True,
         },
         "zh": {
-            "prompt": "你每周的工作内容大概是什么样的？",
-            "guide": (
-                "描述你花时间最多的任务，越具体越好：\n"
-                "  · 你经常写什么类型的文档？（PRD、技术方案、报告、方案书）\n"
-                "  · 你做什么决策？（功能优先级、增长策略、技术选型）\n"
-                "  · 你会调研或分析什么？（竞品、用户数据、市场趋势）\n\n"
-                '  例如："大部分时间在写 PRD 和做竞品分析，每周会 review 工程师的\n'
-                '        技术方案，偶尔做增长策略规划。"'
-            ),
+            "prompt": "你每周的工作内容大概是什么样的？（多选）",
+            "guide": "输入字母，用逗号分隔（如 A,C,E）：",
+            "options": {
+                "A": ("写 PRD / 产品文档", "写 PRD、产品文档"),
+                "B": ("竞品分析 / 市场调研", "竞品分析、市场调研"),
+                "C": ("增长策略 / 用户获取", "增长策略、用户获取"),
+                "D": ("写代码 / 技术开发", "写代码、技术开发"),
+                "E": ("内容创作 / 文案", "内容创作、文案"),
+                "F": ("数据分析 / 报告", "数据分析、报告"),
+                "G": ("项目管理 / 团队管理", "项目管理、团队管理"),
+            },
+            "multi_select": True,
         },
     },
     "q4_style": {
@@ -399,6 +405,47 @@ def _ask_options(prompt: str, guide: Optional[str], options: dict,
     return ("E", answer)
 
 
+def _ask_multi_select(prompt: str, guide: Optional[str], options: dict,
+                      custom_label: str = "H) Other") -> list:
+    """Ask a multi-select question. User enters comma-separated letters.
+
+    Returns list of selected value strings.
+    """
+    print()
+    print(f"  {prompt}")
+    if guide:
+        print(f"\n      {guide}")
+    print()
+    for key, (label, _value) in options.items():
+        print(f"      {key}) {label}")
+    print(f"      {custom_label}")
+    print()
+
+    try:
+        answer = input("> ").strip().upper()
+    except EOFError:
+        return []
+
+    if not answer:
+        return []
+
+    selected = []
+    parts = [p.strip() for p in answer.replace(" ", ",").split(",") if p.strip()]
+    for part in parts:
+        if part in options:
+            selected.append(options[part][1])
+        else:
+            # Treat as request for custom input
+            try:
+                custom = input("  > ").strip()
+                if custom:
+                    selected.append(custom)
+            except EOFError:
+                pass
+
+    return selected
+
+
 # ── Core functions ─────────────────────────────────────────────────────
 
 def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
@@ -485,11 +532,17 @@ def run_onboarding(install_dir: Path, user_name: str = "") -> dict:
             seeds["role_and_context"] = answer
         q_num += 1
 
-        # Q3: Work activities
+        # Q3: Work activities (multi-select)
         q3 = _get_q("q3_work", lang)
-        answer = _ask(f"[{q_num}/{total_qs}] {q3['prompt']}", q3.get("guide"))
-        if answer:
-            seeds["work_activities"] = answer
+        custom_label = "H) Other" if lang != "zh" else "H) 其他（自定义）"
+        selections = _ask_multi_select(
+            f"[{q_num}/{total_qs}] {q3['prompt']}",
+            q3.get("guide"),
+            q3["options"],
+            custom_label=custom_label,
+        )
+        if selections:
+            seeds["work_activities"] = ", ".join(selections)
         q_num += 1
 
         # Q4: Collaboration style

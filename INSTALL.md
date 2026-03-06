@@ -63,9 +63,18 @@ Type: Text input
 ### Q3: Work Activities
 ```
 Question: "What does a typical work week look like for you?"
-Guide: What documents do you write? What decisions do you make? What do you research?
-Type: Text input
-→ seeds field: "work_activities"
+Guide: Select all that apply.
+Type: Multi-select
+Options:
+  - Writing PRDs / product specs
+  - Competitive analysis / market research
+  - Growth strategy / user acquisition
+  - Engineering / coding
+  - Content writing / copywriting
+  - Data analysis / reporting
+  - Project / team management
+  - Other (custom)
+→ seeds field: "work_activities" (comma-separated string of selected items)
 ```
 
 ### Q4: Collaboration Style
@@ -129,7 +138,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "language": "en",
   "name": "Username",
   "role_and_context": "...",
-  "work_activities": "...",
+  "work_activities": "PRD writing, product specs, competitive analysis, market research",
   "collaboration_style": "direct",
   "output_style": "default",
   "preferences_and_tools": "..."
@@ -303,9 +312,18 @@ ls -la ~/.claude/
 ### Q3：每周工作内容
 ```
 问题: "你每周的工作内容大概是什么样的？"
-引导: 你经常写什么文档？做什么决策？会调研什么？
-类型: 文本输入
-→ seeds 字段: "work_activities"
+引导: 选择所有符合的选项。
+类型: 多选
+选项:
+  - 写 PRD / 产品文档
+  - 竞品分析 / 市场调研
+  - 增长策略 / 用户获取
+  - 写代码 / 技术开发
+  - 内容创作 / 文案
+  - 数据分析 / 报告
+  - 项目管理 / 团队管理
+  - 其他（自定义）
+→ seeds 字段: "work_activities"（逗号分隔的选中项字符串）
 ```
 
 ### Q4：协作风格
@@ -369,7 +387,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "language": "zh",
   "name": "用户名",
   "role_and_context": "...",
-  "work_activities": "...",
+  "work_activities": "写 PRD、产品文档, 竞品分析、市场调研",
   "collaboration_style": "direct",
   "output_style": "default",
   "preferences_and_tools": "..."
