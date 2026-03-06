@@ -45,7 +45,7 @@ def check_prerequisites() -> dict:
         "node": {"ok": False, "version": ""},
         "npm": {"ok": False, "version": ""},
         "claude": {"ok": False, "version": ""},
-        "claude_dir": {"ok": False, "path": ""},
+        "claude_path": {"ok": False, "path": ""},
         "issues": [],
     }
 
@@ -107,10 +107,10 @@ def check_prerequisites() -> dict:
         result["issues"].append("Claude Code CLI detection error")
 
     # ~/.claude/
-    claude_dir = Path.home() / ".claude"
-    result["claude_dir"]["path"] = str(claude_dir)
-    if claude_dir.exists():
-        result["claude_dir"]["ok"] = True
+    claude_path = Path.home() / ".claude"
+    result["claude_path"]["path"] = str(claude_path)
+    if claude_path.exists():
+        result["claude_path"]["ok"] = True
     else:
         result["issues"].append("~/.claude/ directory not found, please verify Claude Code is properly installed")
 
@@ -126,7 +126,7 @@ def print_env_check(env: dict):
         ("Node.js", env["node"]["ok"], env["node"]["version"]),
         ("npm", env["npm"]["ok"], env["npm"]["version"]),
         ("Claude Code CLI", env["claude"]["ok"], env["claude"]["version"]),
-        ("~/.claude/ directory", env["claude_dir"]["ok"], env["claude_dir"]["path"]),
+        ("~/.claude/ directory", env["claude_path"]["ok"], env["claude_path"]["path"]),
     ]
 
     for name, ok, detail in checks:
@@ -562,33 +562,33 @@ def build_memory_server(install_path: Path) -> dict:
 
 def install_plugin(install_path: Path, repo_root: Path, version: str = "1.0.0"):
     """Install global plugin to ~/.claude/plugins/cache/pms/personal-memory-system/{version}/"""
-    plugin_dir = Path.home() / ".claude" / "plugins" / "cache" / "pms" / "personal-memory-system" / version
+    plugin_path = Path.home() / ".claude" / "plugins" / "cache" / "pms" / "personal-memory-system" / version
     plugin_src = repo_root / "plugin"
 
-    print(f"\n  [6.1] Creating plugin directory: {plugin_dir}")
-    if plugin_dir.exists():
-        shutil.rmtree(plugin_dir)
-    plugin_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n  [6.1] Creating plugin directory: {plugin_path}")
+    if plugin_path.exists():
+        shutil.rmtree(plugin_path)
+    plugin_path.mkdir(parents=True, exist_ok=True)
 
     # Copy .claude-plugin/
-    shutil.copytree(plugin_src / ".claude-plugin", plugin_dir / ".claude-plugin")
+    shutil.copytree(plugin_src / ".claude-plugin", plugin_path / ".claude-plugin")
     print(f"  Copied: .claude-plugin/")
 
     # Copy hooks/
-    shutil.copytree(plugin_src / "hooks", plugin_dir / "hooks")
+    shutil.copytree(plugin_src / "hooks", plugin_path / "hooks")
     print(f"  Copied: hooks/")
 
     # Copy scripts/
-    shutil.copytree(plugin_src / "scripts", plugin_dir / "scripts")
+    shutil.copytree(plugin_src / "scripts", plugin_path / "scripts")
     # Ensure scripts are executable
-    for sh_file in (plugin_dir / "scripts").glob("*.sh"):
+    for sh_file in (plugin_path / "scripts").glob("*.sh"):
         sh_file.chmod(sh_file.stat().st_mode | 0o755)
     print(f"  Copied: scripts/")
 
     # Copy core/hooks/ → src/ (all *.py + lib/ including patterns/)
     print(f"\n  [6.2] Copying hook source code to plugin src/...")
     hooks_src = repo_root / "core" / "hooks"
-    src_dest = plugin_dir / "src"
+    src_dest = plugin_path / "src"
     src_dest.mkdir(parents=True, exist_ok=True)
 
     for py_file in hooks_src.glob("*.py"):
@@ -609,18 +609,18 @@ def install_plugin(install_path: Path, repo_root: Path, version: str = "1.0.0"):
     # config.json
     config_template = (plugin_src / "config.json.template").read_text(encoding="utf-8")
     config_content = config_template.replace("{{HOME_PROJECT}}", str(install_path))
-    (plugin_dir / "config.json").write_text(config_content, encoding="utf-8")
+    (plugin_path / "config.json").write_text(config_content, encoding="utf-8")
     print(f"  Created: config.json (home_project={install_path})")
 
     # .mcp.json
     mcp_template = (plugin_src / ".mcp.json.template").read_text(encoding="utf-8")
     mcp_content = mcp_template.replace("{{HOME_PROJECT}}", str(install_path))
     mcp_content = mcp_content.replace("{{MCP_SERVER_PATH}}", mcp_server_path)
-    (plugin_dir / ".mcp.json").write_text(mcp_content, encoding="utf-8")
+    (plugin_path / ".mcp.json").write_text(mcp_content, encoding="utf-8")
     print(f"  Created: .mcp.json")
 
-    print(f"  ✅ Plugin installed to {plugin_dir}")
-    return plugin_dir
+    print(f"  ✅ Plugin installed to {plugin_path}")
+    return plugin_path
 
 
 def register_plugin(plugin_path: Path, version: str = "1.0.0"):
@@ -663,9 +663,9 @@ def run_post_install_tests(install_path: Path) -> dict:
 
     # 7.1 Hook script syntax check
     print("\n  [7.1] Hook script syntax check...")
-    hooks_dir = install_path / ".claude" / "hooks"
+    hooks_path = install_path / ".claude" / "hooks"
     hook_errors = []
-    hook_files = list(hooks_dir.glob("*.py"))
+    hook_files = list(hooks_path.glob("*.py"))
 
     for hook_file in hook_files:
         try:
@@ -681,9 +681,9 @@ def run_post_install_tests(install_path: Path) -> dict:
             hook_errors.append(f"{hook_file.name}: {e}")
 
     # Also check files under lib/
-    lib_dir = hooks_dir / "lib"
-    if lib_dir.exists():
-        for py_file in lib_dir.glob("*.py"):
+    lib_path = hooks_path / "lib"
+    if lib_path.exists():
+        for py_file in lib_path.glob("*.py"):
             try:
                 proc = subprocess.run(
                     [sys.executable, "-m", "py_compile", str(py_file)],
@@ -767,8 +767,8 @@ def run_post_install_tests(install_path: Path) -> dict:
         config_errors.append("config.json does not exist")
 
     # Plugin config.json
-    plugin_dir = Path.home() / ".claude" / "plugins" / "cache" / "pms" / "personal-memory-system"
-    plugin_versions = list(plugin_dir.glob("*")) if plugin_dir.exists() else []
+    plugin_path = Path.home() / ".claude" / "plugins" / "cache" / "pms" / "personal-memory-system"
+    plugin_versions = list(plugin_path.glob("*")) if plugin_path.exists() else []
     if plugin_versions:
         latest_plugin = plugin_versions[-1]
         plugin_config = latest_plugin / "config.json"
@@ -847,22 +847,22 @@ def run_post_install_tests(install_path: Path) -> dict:
 
 def cleanup_test_files(install_path: Path) -> list:
     """Clean up test files not needed at runtime after tests pass"""
-    server_dir = install_path / ".claude" / "memory-server"
+    server_path = install_path / ".claude" / "memory-server"
     cleaned = []
 
     # Clean up src/*.test.ts
-    for f in glob.glob(str(server_dir / "src" / "*.test.ts")):
+    for f in glob.glob(str(server_path / "src" / "*.test.ts")):
         os.remove(f)
         cleaned.append(os.path.relpath(f, install_path))
 
     # Clean up dist/*.test.js and dist/*.test.d.ts
     for pattern in ["*.test.js", "*.test.d.ts"]:
-        for f in glob.glob(str(server_dir / "dist" / pattern)):
+        for f in glob.glob(str(server_path / "dist" / pattern)):
             os.remove(f)
             cleaned.append(os.path.relpath(f, install_path))
 
     # Clean up vitest.config.ts
-    vitest_config = server_dir / "vitest.config.ts"
+    vitest_config = server_path / "vitest.config.ts"
     if vitest_config.exists():
         vitest_config.unlink()
         cleaned.append(os.path.relpath(str(vitest_config), install_path))
@@ -891,7 +891,7 @@ def generate_report(
 
     report = {
         "timestamp": datetime.now().isoformat(),
-        "install_dir": str(install_path),
+        "install_path": str(install_path),
         "duration_seconds": round(elapsed, 1),
         "environment": {
             "python": env_check["python"]["version"],
@@ -1320,7 +1320,7 @@ def main():
         print("⚠️  Installation completed (some checks failed)")
     print("=" * 50)
 
-    print(f"\nInstall directory: {install_dir}")
+    print(f"\nInstall directory: {install_path}")
     print(f"Verification report: {report_file}")
     print(f"Total time: {elapsed:.1f}s")
 
@@ -1332,16 +1332,16 @@ def main():
 
     print("\nNext steps:")
     if bootstrap_launched:
-        print(f"  1. Wait for bootstrap to finish (~1-2 min), then review {install_dir}/_me/profile.md")
+        print(f"  1. Wait for bootstrap to finish (~1-2 min), then review {install_path}/_me/profile.md")
     else:
-        print(f"  1. Edit {install_dir}/_me/profile.md to complete your profile")
-    print(f"  2. Edit {install_dir}/_me/writing-style.md to configure writing style")
+        print(f"  1. Edit {install_path}/_me/profile.md to complete your profile")
+    print(f"  2. Edit {install_path}/_me/writing-style.md to configure writing style")
     print(f"  3. Restart Claude Code to activate the plugin")
     print(f"  4. Run 'claude chat' in any project to test the global memory system")
 
     if not report["overall_success"]:
         print(f"\nRun the verification tool to troubleshoot:")
-        print(f"  python3 scripts/verify-installation.py {install_dir}")
+        print(f"  python3 scripts/verify-installation.py {install_path}")
 
     sys.exit(0 if report["overall_success"] else 1)
 
