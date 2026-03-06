@@ -453,7 +453,6 @@ def _merge_with_llm(original: str, new_content: str, content_type: str, lang: st
 2. **补充新发现的信息**：bootstrap 分析出的新项目、新关键词、新习惯等，如果用户文件中没有，就添加进去
 3. **避免重复**：如果信息已经在用户文件中，不要重复添加
 4. **保持结构一致**：使用用户文件的格式和结构
-5. **标注来源**：新添加的内容用 `<!-- bootstrap 补充 -->` 注释标注
 </merge_rules>
 
 <output_format>
@@ -467,7 +466,6 @@ def _merge_with_llm(original: str, new_content: str, content_type: str, lang: st
 2. **Add new discoveries**: New projects, keywords, habits discovered by bootstrap - add them if not already present
 3. **Avoid duplication**: If information already exists in user's file, don't add it again
 4. **Maintain structure**: Use the format and structure from user's file
-5. **Mark additions**: Tag new content with `<!-- bootstrap addition -->` comment
 </merge_rules>
 
 <output_format>
