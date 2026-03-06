@@ -83,15 +83,28 @@ def build_system_prompt(lang: str = "en") -> str:
 
 ### 基本信息
 - 姓名（从证据中获取）
-- 角色（细化到领域，如"AI 产品经理"、"全栈开发者"、"增长负责人"。从 PROJECT DESCRIPTIONS、TOPIC KEYWORDS、WORK TYPE DISTRIBUTION、Insights 的 project areas 综合推断）
+- 角色：**必须保留用户在 USER SELF-DESCRIPTION 中选择的所有角色**。如果用户选了 4 个角色，就写 4 个角色（用"/"分隔，如"产品经理 / 工程师 / 增长 / 创始人"）。不要自行合并或缩减角色标签。如果用户未自选角色，再从 PROJECT DESCRIPTIONS、TOPIC KEYWORDS、WORK TYPE DISTRIBUTION、Insights 的 project areas 综合推断。
 - 当前阶段（从活跃项目推断）
 
 ### 产品与项目
-每项目一条，含一句话描述。**优先级顺序**：
+**必须逐个列出每个已知项目**，每个一行，附一句话描述。
+**禁止**用"N+ active projects"或"13+ 活跃项目"这种汇总方式代替。
+如果项目数超过 10 个，列出最活跃的 10 个，其余用一行概括。
+**优先级顺序**：
 1. **Insights 的 project areas**（最高优先级，如果有的话）
 2. PROJECT DESCRIPTIONS 中的 CLAUDE.md 内容
 3. SESSION TOPICS 推断
 4. 实在推断不出则只保留项目名
+
+<correct_example>
+- **aurora**: Cross-platform mobile app for habit tracking and daily journaling
+- **devkit**: Internal CLI toolchain for automating deployment pipelines
+- **skynet-docs**: Documentation site generator with AI-powered search
+</correct_example>
+
+<wrong_example>
+- 13+ active projects across AI, growth, and product domains
+</wrong_example>
 
 ### 当前工作重心
 从 SESSION TOPICS + 活跃项目 + Insights 的 "what's working" 推断具体描述。
@@ -256,6 +269,8 @@ def build_system_prompt(lang: str = "en") -> str:
 - 工作模式的分类名要贴合用户角色（不用 coding/research 这种开发者术语）
 - 角色特定章节是可选的，只在有足够证据时添加
 - 项目名称已经过预处理，如仍看到类似文件路径的名称，请提取有意义的项目名部分
+- **角色字段必须保留用户 onboarding 自选的所有角色，禁止合并或删减**
+- **产品与项目必须逐个列出，禁止汇总为"N+ projects"**
 - 输出纯 JSON，不要加 markdown 代码块标记
 - 必须达到上述最少数量要求，这是强制性的"""
 
@@ -318,15 +333,28 @@ You must output a JSON object with these keys:
 
 ### Basic Information
 - Name (from evidence)
-- Role (specific to domain, e.g. "AI Product Manager", "Full-stack Developer", "Growth Lead". Infer from PROJECT DESCRIPTIONS, TOPIC KEYWORDS, WORK TYPE DISTRIBUTION, and Insights project areas)
+- Role: **Must preserve ALL roles the user selected in USER SELF-DESCRIPTION**. If the user selected 4 roles, list all 4 (separated by "/", e.g. "Product Manager / Engineer / Growth / Founder"). Do NOT merge or reduce role labels. Only infer from PROJECT DESCRIPTIONS, TOPIC KEYWORDS, WORK TYPE DISTRIBUTION, and Insights project areas if the user did not self-select roles.
 - Current Stage (inferred from active projects)
 
 ### Products & Projects
-One line per project with a one-sentence description. **Priority order**:
+**Must list each known project individually**, one per line, with a one-sentence description.
+**Do NOT** summarize as "N+ active projects" or similar aggregations.
+If there are more than 10 projects, list the 10 most active ones and summarize the rest in one line.
+**Priority order**:
 1. **Insights project areas** (highest priority if available)
 2. PROJECT DESCRIPTIONS (CLAUDE.md content)
 3. Infer from SESSION TOPICS
 4. Keep project name only if nothing can be inferred
+
+<correct_example>
+- **aurora**: Cross-platform mobile app for habit tracking and daily journaling
+- **devkit**: Internal CLI toolchain for automating deployment pipelines
+- **skynet-docs**: Documentation site generator with AI-powered search
+</correct_example>
+
+<wrong_example>
+- 13+ active projects across AI, growth, and product domains
+</wrong_example>
 
 ### Current Work Focus
 Infer specific description from SESSION TOPICS + active projects + Insights "what's working".
@@ -491,6 +519,8 @@ Can infer core competencies from Insights big wins.
 - Work pattern categories should be role-appropriate, not raw internal labels
 - Role-specific section is optional, only add when there's sufficient evidence
 - Project names have been pre-processed; extract meaningful parts from any remaining path-like names
+- **Role field must preserve ALL user-selected roles from onboarding, do NOT merge or reduce**
+- **Products & Projects must list each project individually, do NOT summarize as "N+ projects"**
 - Output pure JSON, do not add markdown code block markers
 - Must meet the minimum quantity requirements above — this is mandatory"""
 
@@ -725,9 +755,13 @@ Output ONLY the JSON, nothing else."""
 
 
 def _generate_profile_data(evidence: EvidenceBundle, lang: str) -> dict:
-    """生成 profile/style/preferences（不分批，始终使用英语 prompt）"""
+    """生成 profile/style/preferences（不分批，始终使用英语 prompt）
 
-    # 构建英语 prompt（无论 lang 参数是什么）
+    Reuses the same evidence context and constraints as the single-call path
+    to ensure profile quality is consistent regardless of batch/single routing.
+    """
+
+    # 获取完整的 evidence context（包含 user_seeds、项目描述等）
     try:
         context = evidence.to_prompt_context()
         print(f"    Context length: {len(context)}", file=sys.stderr)
@@ -737,36 +771,38 @@ def _generate_profile_data(evidence: EvidenceBundle, lang: str) -> dict:
         traceback.print_exc(file=sys.stderr)
         return {"profile": "", "writing_style": "", "preferences": ""}
 
-    # 安全地获取 keywords
-    try:
-        if isinstance(evidence.topic_keywords, list):
-            keywords = ', '.join(evidence.topic_keywords[:20])
-        else:
-            keywords = str(evidence.topic_keywords)[:100]
-    except Exception as e:
-        print(f"    ⚠️  获取 keywords 失败: {e}", file=sys.stderr)
-        keywords = "N/A"
+    prompt = f"""You are a user profiling expert. Analyze the evidence below and generate a comprehensive user profile.
 
-    prompt = f"""You are a user profiling expert. Analyze the conversation history evidence and generate a comprehensive user profile.
-
-## Evidence Summary
-
-- Total messages: {evidence.total_messages}
-- Sessions analyzed: {evidence.sessions_sampled}
-- Projects: {len(evidence.project_distribution)}
-- Keywords: {keywords}
+<evidence>
+{context}
+</evidence>
 
 ## Task
 
-Generate:
-1. **Profile** (markdown): Basic info, projects, work focus, work patterns
-2. **Writing Style** (markdown): One-line summary + expression preferences
-3. **Preferences** (markdown): Work preferences, communication style, tool choices
+Generate profile, writing style, and preferences based on the evidence.
+
+## Profile Structure
+
+### Basic Information
+- Name (from evidence)
+- Role: **Must preserve ALL roles the user selected in USER SELF-DESCRIPTION**. If the user selected 4 roles, list all 4 (separated by "/"). Do NOT merge or reduce role labels.
+- Current Stage (inferred from active projects)
+
+### Products & Projects
+**Must list each known project individually**, one per line, with a one-sentence description.
+**Do NOT** summarize as "N+ active projects" or similar aggregations.
+If there are more than 10 projects, list the 10 most active ones and summarize the rest in one line.
+
+### Current Work Focus
+Infer from session topics and active projects.
+
+### Work Pattern
+Infer time allocation percentages from work type distribution.
 
 ## Output Format
 
 {{
-  "profile": "## Basic Information\\n...",
+  "profile": "## Basic Information\\n- Name: ...\\n- Role: ...\\n\\n## Products & Projects\\n- project1: description\\n- project2: description\\n...",
   "writing_style": "**One-line summary**: ...\\n\\n### Expression Preferences\\n...",
   "preferences": "## Work Preferences\\n..."
 }}
@@ -1830,29 +1866,54 @@ Output ONLY the JSON, nothing else."""
 
 
 def _generate_profile_data(evidence: EvidenceBundle, lang: str) -> dict:
-    """生成 profile/style/preferences（不分批，始终使用英语 prompt）"""
+    """生成 profile/style/preferences（不分批，始终使用英语 prompt）
 
-    # 构建英语 prompt（无论 lang 参数是什么）
-    prompt = f"""You are a user profiling expert. Analyze the conversation history evidence and generate a comprehensive user profile.
+    Reuses the same evidence context and constraints as the single-call path
+    to ensure profile quality is consistent regardless of batch/single routing.
+    """
 
-## Evidence Summary
+    # 获取完整的 evidence context（包含 user_seeds、项目描述等）
+    try:
+        context = evidence.to_prompt_context()
+        print(f"    Context length: {len(context)}", file=sys.stderr)
+    except Exception as e:
+        print(f"    ⚠️  获取 context 失败: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"profile": "", "writing_style": "", "preferences": ""}
 
-- Total messages: {evidence.total_messages}
-- Sessions analyzed: {evidence.sessions_sampled}
-- Projects: {len(evidence.project_distribution)}
-- Keywords: {', '.join(list(evidence.topic_keywords)[:20]) if hasattr(evidence.topic_keywords, '__iter__') else str(evidence.topic_keywords)[:100]}
+    prompt = f"""You are a user profiling expert. Analyze the evidence below and generate a comprehensive user profile.
+
+<evidence>
+{context}
+</evidence>
 
 ## Task
 
-Generate:
-1. **Profile** (markdown): Basic info, projects, work focus, work patterns
-2. **Writing Style** (markdown): One-line summary + expression preferences
-3. **Preferences** (markdown): Work preferences, communication style, tool choices
+Generate profile, writing style, and preferences based on the evidence.
+
+## Profile Structure
+
+### Basic Information
+- Name (from evidence)
+- Role: **Must preserve ALL roles the user selected in USER SELF-DESCRIPTION**. If the user selected 4 roles, list all 4 (separated by "/"). Do NOT merge or reduce role labels.
+- Current Stage (inferred from active projects)
+
+### Products & Projects
+**Must list each known project individually**, one per line, with a one-sentence description.
+**Do NOT** summarize as "N+ active projects" or similar aggregations.
+If there are more than 10 projects, list the 10 most active ones and summarize the rest in one line.
+
+### Current Work Focus
+Infer from session topics and active projects.
+
+### Work Pattern
+Infer time allocation percentages from work type distribution.
 
 ## Output Format
 
 {{
-  "profile": "## Basic Information\\n...",
+  "profile": "## Basic Information\\n- Name: ...\\n- Role: ...\\n\\n## Products & Projects\\n- project1: description\\n- project2: description\\n...",
   "writing_style": "**One-line summary**: ...\\n\\n### Expression Preferences\\n...",
   "preferences": "## Work Preferences\\n..."
 }}

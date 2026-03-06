@@ -384,7 +384,12 @@ def _merge_profile(original: str, new_content: str, lang: str) -> str:
         header_lines.append(line)
 
     header = "\n".join(header_lines) + "\n" if header_lines else ""
-    return header + new_content + "\n"
+    result = header + new_content + "\n"
+
+    # Clean residual template placeholders (e.g. {{PROJECTS}}, {{WORK_PATTERN}})
+    result = re.sub(r'\{\{[A-Z_]+\}\}', '', result)
+
+    return result
 
 
 def _merge_preferences(original: str, new_content: str, lang: str) -> str:

@@ -11,6 +11,21 @@ from dataclasses import dataclass, field, asdict
 from typing import Optional
 
 
+# Human-readable labels for onboarding role keys
+_ROLE_LABELS = {
+    "product_manager": "Product Manager / 产品经理",
+    "engineer": "Engineer / Developer / 工程师",
+    "designer": "Designer / 设计师",
+    "growth_marketing": "Growth / Marketing / 增长市场",
+    "sales_bd": "Sales / Business Dev / 销售商务",
+    "founder_ceo": "Founder / CEO / 创始人",
+    "ecommerce": "E-commerce / 电商",
+    "operations": "Operations / 运营",
+    "data_analyst": "Data Analyst / 数据分析",
+    "researcher": "Researcher / 研究员",
+}
+
+
 @dataclass
 class EvidenceBundle:
     """Structured evidence extracted from conversation history."""
@@ -83,7 +98,16 @@ class EvidenceBundle:
             sections.append("Use this as ground truth. History analysis should supplement, not contradict.")
             sections.append("")
             for key, value in self.user_seeds.items():
-                if value and key not in ("completed", "skipped"):
+                if not value or key in ("completed", "skipped", "version"):
+                    continue
+                if key == "roles" and isinstance(value, list):
+                    labels = [_ROLE_LABELS.get(r, r) for r in value]
+                    sections.append(f"  roles: {', '.join(labels)}")
+                    sections.append(
+                        f"  ⚠️ User selected ALL {len(value)} roles above. "
+                        f"Do NOT merge or reduce them in the profile."
+                    )
+                else:
                     sections.append(f"  {key}: {value}")
             sections.append("")
 
