@@ -6,7 +6,6 @@ Enable Claude Code cross-project persistent memory. After a one-time installatio
 
 A personal knowledge management framework built on Claude Code, featuring:
 
-- **Dynamic onboarding**: Role-driven cascade questionnaire (Q0-Q10) that generates domain, activity, and tool options based on your selected roles — producing a high-quality initial profile from day one
 - **Three-layer context loading**: Layer 0 (auto-inject identity) → Layer 1 (domain knowledge) → Layer 2 (workflow context)
 - **Four Hook scripts**: Session start injection, format drift prevention, work state tracking, session summary archiving
 - **Memory search MCP**: Knowledge base retrieval powered by SQLite FTS5 + optional vector search
@@ -32,26 +31,13 @@ cd personal-memory-system
 python3 scripts/auto-install.py --name "Your Name"
 ```
 
-The installer runs an interactive onboarding interview that adapts to your role:
-1. Select your language and role(s) (e.g. Product Manager + Founder)
-2. Answer role-specific questions about your stage, domains, activities, and tools
-3. Set collaboration and output style preferences
-
-Automatically completes: environment detection → onboarding → template installation → Hook installation → domain setup → Memory Server build → bootstrap analysis → post-install tests.
-
-For non-interactive installs (CI/AI agent), provide a seeds file:
-
-```bash
-python3 scripts/auto-install.py --name "Your Name" --seeds /path/to/seeds.json
-```
+Automatically completes: environment detection → profile setup → template installation → Hook installation → domain setup → Memory Server build → bootstrap analysis → post-install tests.
 
 ### Option 2: AI-assisted installation
 
 In Claude Code, say:
 
 > "Please read INSTALL.md and help me install this system"
-
-The AI agent will collect your information through 3 rounds of questions and run the installation automatically.
 
 ### Option 3: Interactive wizard
 
@@ -66,30 +52,6 @@ python3 scripts/install.py --name "Your Name" --domains "Product,Growth"
 cd ~/.../memory-server && npm install && npm run build  # Manual build required
 ```
 
-## Onboarding
-
-The onboarding questionnaire uses a dynamic cascade design — your role selection drives all subsequent questions:
-
-| Question | Type | Driven by |
-|----------|------|-----------|
-| Q0: Language | en/zh | — |
-| Q1: Name | Text | — |
-| Q2: Role | Multi-select (10 roles) | — |
-| Q3: Work background | Text | Guide varies by role |
-| Q4: Current stage | Single-select | Options vary by role |
-| Q5: Domains | Multi-select (11 domains) | Recommended by role (★) |
-| Q6: Work activities | Multi-select | Options vary by domain |
-| Q7: Tools | Multi-select | Options vary by role |
-| Q8: Collaboration style | Single-select | Universal |
-| Q9: Output style | Single-select | Universal |
-| Q10: Preferences | Text (optional) | Universal |
-
-**Available roles**: Product Manager, Engineer, Designer, Growth/Marketing, Sales/BD, Founder/CEO, Operations, E-commerce, Data Analyst, Researcher
-
-**Available domains**: Product, Growth, Competitors, Sales, Fundraising, Hiring, Finance, Operations, Customers, Catalog, Advertising
-
-Each structured question uses a "select + supplement" pattern: pick from options first, then add free text for anything the options don't cover.
-
 ## Post-Installation
 
 After installation, your personal memory system directory structure looks like this:
@@ -99,7 +61,7 @@ your-memory-dir/
 ├── CLAUDE.md                      # Agent instructions (system file)
 ├── config.json                    # System configuration
 ├── current-work.json              # Work state tracking
-├── .interview-seeds.json          # Onboarding answers (for bootstrap)
+├── .interview-seeds.json          # Profile setup answers (for bootstrap)
 │
 ├── _me/                           # Personal profile (user data)
 │   ├── profile.md                 # User profile (name, role, stage, projects)
@@ -130,7 +92,7 @@ your-memory-dir/
     └── memory-server/             # MCP search service
 ```
 
-Domains are installed based on your onboarding answers — only the ones relevant to your role are enabled.
+Domains are installed based on your role — only the ones relevant to you are enabled.
 
 ## System Requirements
 
@@ -166,7 +128,7 @@ See [tests/README.md](tests/README.md) for details.
 
 ## Documentation
 
-- [INSTALL.md](INSTALL.md) — AI Agent installation guide (includes full onboarding spec)
+- [INSTALL.md](INSTALL.md) — AI Agent installation guide
 - [VERIFY.md](VERIFY.md) — Installation verification checklist
 - [tests/README.md](tests/README.md) — Test documentation
 - [docs/architecture.md](docs/architecture.md) — Architecture overview
@@ -194,7 +156,6 @@ Inspired by [PAI](https://github.com/ykhli/PAI)'s productization practices (AI-F
 
 一套基于 Claude Code 的个人知识管理框架，包含：
 
-- **动态 Onboarding**：角色驱动的级联问卷（Q0-Q10），根据所选角色动态生成领域、活动和工具选项 — 从第一天起就产出高质量的初始档案
 - **三层上下文加载**：Layer 0（自动注入身份）→ Layer 1（领域知识）→ Layer 2（工作流上下文）
 - **四个 Hook 脚本**：会话启动注入、格式防漂移、工作状态追踪、会话总结存档
 - **记忆搜索 MCP**：基于 SQLite FTS5 + 可选向量搜索的知识库检索
@@ -220,26 +181,13 @@ cd personal-memory-system
 python3 scripts/auto-install.py --name "你的名字"
 ```
 
-安装程序会运行一个根据你角色自适应的交互式问卷：
-1. 选择语言和角色（如 产品经理 + 创始人）
-2. 回答角色相关的问题：阶段、领域、工作内容、工具
-3. 设置协作风格和输出风格偏好
-
-自动完成：环境检测 → Onboarding → 模板安装 → Hook 安装 → 领域配置 → Memory Server 构建 → Bootstrap 分析 → 安装后测试。
-
-非交互式安装（CI/AI Agent）请提供 seeds 文件：
-
-```bash
-python3 scripts/auto-install.py --name "你的名字" --seeds /path/to/seeds.json
-```
+自动完成：环境检测 → 档案设置 → 模板安装 → Hook 安装 → 领域配置 → Memory Server 构建 → Bootstrap 分析 → 安装后测试。
 
 ### 方式 2：AI 辅助安装
 
 在 Claude Code 中说：
 
 > "请阅读 INSTALL.md 并帮我安装这个系统"
-
-AI Agent 会通过 3 轮问题收集你的信息，然后自动运行安装。
 
 ### 方式 3：交互式向导
 
@@ -254,30 +202,6 @@ python3 scripts/install.py --name "你的名字" --domains "Product,Growth"
 cd ~/.../memory-server && npm install && npm run build  # 需手动构建
 ```
 
-## Onboarding
-
-Onboarding 问卷采用动态级联设计 — 角色选择驱动所有后续问题：
-
-| 问题 | 类型 | 驱动方式 |
-|------|------|---------|
-| Q0: 语言 | en/zh | — |
-| Q1: 名字 | 文本 | — |
-| Q2: 角色 | 多选（10 个角色） | — |
-| Q3: 工作背景 | 文本 | 引导语随角色变化 |
-| Q4: 当前阶段 | 单选 | 选项随角色变化 |
-| Q5: 领域 | 多选（11 个领域） | 根据角色推荐（★） |
-| Q6: 工作内容 | 多选 | 选项随领域变化 |
-| Q7: 工具 | 多选 | 选项随角色变化 |
-| Q8: 协作风格 | 单选 | 通用 |
-| Q9: 输出风格 | 单选 | 通用 |
-| Q10: 偏好 | 文本（可选） | 通用 |
-
-**可选角色**：产品经理、工程师/开发者、设计师、增长/市场、销售/商务拓展、创始人/CEO、运营、电商、数据分析师、研究员
-
-**可选领域**：产品、增长、竞品、销售、融资、招聘、财务、运营、客户、商品、广告
-
-每个结构化问题使用「选项→补充」模式：先从选项中选择，再通过自由文本补充选项覆盖不到的内容。
-
 ## 安装后
 
 安装完成后，你的个人记忆系统目录结构如下：
@@ -287,7 +211,7 @@ your-memory-dir/
 ├── CLAUDE.md                      # Agent 指令（系统文件）
 ├── config.json                    # 系统配置
 ├── current-work.json              # 工作状态追踪
-├── .interview-seeds.json          # Onboarding 答案（供 bootstrap 使用）
+├── .interview-seeds.json          # 档案设置答案（供 bootstrap 使用）
 │
 ├── _me/                           # 个人档案（用户数据）
 │   ├── profile.md                 # 用户档案（姓名、角色、阶段、项目）
@@ -318,7 +242,7 @@ your-memory-dir/
     └── memory-server/             # MCP 搜索服务
 ```
 
-领域根据你的 Onboarding 答案安装 — 只启用与你角色相关的领域。
+领域根据你的角色安装 — 只启用与你相关的领域。
 
 ## 系统要求
 
@@ -354,7 +278,7 @@ bash tests/test_e2e.sh
 
 ## 文档
 
-- [INSTALL.md](INSTALL.md) — AI Agent 安装向导（含完整 Onboarding 规格）
+- [INSTALL.md](INSTALL.md) — AI Agent 安装向导
 - [VERIFY.md](VERIFY.md) — 安装验证清单
 - [tests/README.md](tests/README.md) — 测试文档
 - [docs/architecture.md](docs/architecture.md) — 架构说明
