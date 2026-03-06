@@ -153,11 +153,15 @@ ROLE_TOOLS = {
     ],
     "_general": [
         {"en": "Notion",                     "zh": "Notion"},
-        {"en": "飞书 / Lark",                "zh": "飞书"},
         {"en": "Slack / Discord",            "zh": "Slack / Discord"},
         {"en": "Google Workspace",           "zh": "Google Workspace"},
         {"en": "Microsoft 365",              "zh": "Microsoft 365"},
-        {"en": "钉钉",                       "zh": "钉钉"},
+        # EN-only: Western market collaboration tools
+        {"en": "Asana / Monday.com"},
+        {"en": "Zoom / Google Meet"},
+        # ZH-only: Chinese market collaboration tools
+        {"zh": "飞书"},
+        {"zh": "钉钉"},
     ],
 }
 
@@ -892,7 +896,10 @@ def _build_activities_for_domains(domains: list, lang: str) -> dict:
 
 
 def _build_tools_for_roles(roles: list, lang: str) -> dict:
-    """Build tool options from selected roles + _general, deduped."""
+    """Build tool options from selected roles + _general, deduped.
+
+    Tools without a key for the current lang are skipped (language-specific tools).
+    """
     seen_labels = set()
     options = {}
     idx = 0
@@ -901,7 +908,9 @@ def _build_tools_for_roles(roles: list, lang: str) -> dict:
     for role in roles:
         tools = ROLE_TOOLS.get(role, [])
         for tool in tools:
-            label = tool.get(lang, tool.get("en", ""))
+            if lang not in tool:
+                continue
+            label = tool[lang]
             if label not in seen_labels and idx < 20:
                 seen_labels.add(label)
                 key = chr(ord("A") + idx)
@@ -910,7 +919,9 @@ def _build_tools_for_roles(roles: list, lang: str) -> dict:
 
     # General tools
     for tool in ROLE_TOOLS.get("_general", []):
-        label = tool.get(lang, tool.get("en", ""))
+        if lang not in tool:
+            continue
+        label = tool[lang]
         if label not in seen_labels and idx < 20:
             seen_labels.add(label)
             key = chr(ord("A") + idx)
