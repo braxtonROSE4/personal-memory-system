@@ -76,15 +76,25 @@ your-memory-dir/
 │   └── projects/                  # Project workspace
 │
 ├── Growth/                        # Growth domain (optional)
+│   └── projects/
 ├── Competitors/                   # Competitive analysis (optional)
+│   └── projects/
 ├── Sales/                         # Sales domain (optional)
+│   └── projects/
 ├── Fundraising/                   # Fundraising domain (optional)
+│   └── projects/
 ├── Hiring/                        # Hiring domain (optional)
+│   └── projects/
 ├── Finance/                       # Finance domain (optional)
+│   └── projects/
 ├── Operations/                    # Operations domain (optional)
+│   └── projects/
 ├── Customers/                     # Customer success domain (optional)
+│   └── projects/
 ├── Catalog/                       # Catalog/e-commerce domain (optional)
+│   └── projects/
 ├── Advertising/                   # Advertising domain (optional)
+│   └── projects/
 │
 └── .claude/                       # System runtime
     ├── hooks/                     # Hook scripts
@@ -226,15 +236,25 @@ your-memory-dir/
 │   └── projects/                  # 项目工作区
 │
 ├── Growth/                        # 增长领域（可选）
+│   └── projects/
 ├── Competitors/                   # 竞品分析（可选）
+│   └── projects/
 ├── Sales/                         # 销售领域（可选）
+│   └── projects/
 ├── Fundraising/                   # 融资领域（可选）
+│   └── projects/
 ├── Hiring/                        # 招聘领域（可选）
+│   └── projects/
 ├── Finance/                       # 财务领域（可选）
+│   └── projects/
 ├── Operations/                    # 运营领域（可选）
+│   └── projects/
 ├── Customers/                     # 客户成功（可选）
+│   └── projects/
 ├── Catalog/                       # 商品/电商（可选）
+│   └── projects/
 ├── Advertising/                   # 广告领域（可选）
+│   └── projects/
 │
 └── .claude/                       # 系统运行时
     ├── hooks/                     # Hook 脚本
