@@ -43,7 +43,7 @@ The lessons learned library accumulates automatically during usage (the Hook pro
 ### Adding a New Project (Product Domain)
 
 1. Create a project directory under `Product/projects/`
-2. Create a `product-context.md` (reference the ego format)
+2. Create a `product-context.md` (reference the existing format)
 3. Add keywords tags at the top
 4. Create a `PRDs/` subdirectory
 
@@ -143,7 +143,7 @@ Create custom Skills using the `/create-learned-skill` command.
 ### 添加新项目（Product 领域）
 
 1. 在 `Product/projects/` 下创建项目目录
-2. 创建 `product-context.md`（参考 ego 的格式）
+2. 创建 `product-context.md`（参考现有格式）
 3. 在开头添加 keywords 标签
 4. 创建 `PRDs/` 子目录
 
