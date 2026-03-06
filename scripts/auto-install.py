@@ -927,6 +927,23 @@ def test_hook_execution(install_path: Path) -> dict:
     return result
 
 
+def load_seeds_from_file(path: str) -> dict:
+    """Load onboarding seeds from a JSON file (for non-interactive / AI agent mode)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, IOError) as e:
+        print(f"ERROR: Could not read seeds file '{path}': {e}")
+        sys.exit(1)
+    # Validate required fields
+    required = ["name", "language"]
+    for key in required:
+        if not data.get(key):
+            print(f"ERROR: Seeds file missing required field: {key}")
+            sys.exit(1)
+    return data
+
+
 # ── Main ────────────────────────────────────────────────────
 
 def main():
@@ -944,7 +961,7 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="Skip npm build")
     parser.add_argument("--skip-tests", action="store_true", help="Skip post-install tests")
     parser.add_argument("--skip-bootstrap", action="store_true", help="Skip bootstrap profile analysis")
-    parser.add_argument("--skip-onboarding", action="store_true", help="Skip interactive onboarding interview")
+    parser.add_argument("--seeds", help="Path to onboarding seeds JSON file (for non-interactive mode)")
     args = parser.parse_args()
 
     start_time = time.time()
@@ -1047,31 +1064,48 @@ def main():
         report["cleaned_files"] = cleaned_files
     report_file = save_report(install_path, report)
 
-    # Phase 8.5: Interactive onboarding
+    # Phase 8.5: Onboarding (always runs — seeds must be collected)
     seeds = None
-    if not args.skip_onboarding:
-        try:
-            from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
-        except ImportError:
-            # Try with script directory in path
-            sys.path.insert(0, str(repo_root / "scripts"))
-            from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
+    try:
+        from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
+    except ImportError:
+        # Try with script directory in path
+        sys.path.insert(0, str(repo_root / "scripts"))
+        from onboarding import run_onboarding, write_seeds_to_files, save_seeds_file, print_results
 
+    if args.seeds:
+        # Path A: Seeds JSON provided (AI agent mode)
+        print(f"\n[Phase 8.5] Onboarding from seeds file: {args.seeds}")
+        seeds = load_seeds_from_file(args.seeds)
+        seeds["completed"] = True
+        chosen_lang = seeds.get("language", "en")
+        written = write_seeds_to_files(install_path, seeds, chosen_lang)
+        save_seeds_file(install_path, seeds)
+        if chosen_lang != "en":
+            _update_config_language(install_path, chosen_lang)
+        print(f"  ✅ Onboarding seeds applied")
+        if written:
+            print(f"  Written: {', '.join(written)}")
+    elif sys.stdin.isatty():
+        # Path B: Interactive TTY (manual user mode)
         print(f"\n[Phase 8.5] Interactive onboarding...")
         seeds = run_onboarding(install_path, user_name=user_name)
-
         if seeds and seeds.get("completed"):
             chosen_lang = seeds.get("language", "en")
             written = write_seeds_to_files(install_path, seeds, chosen_lang)
             save_seeds_file(install_path, seeds)
-            # Update config.json language if user chose non-English
             if chosen_lang != "en":
                 _update_config_language(install_path, chosen_lang)
             print_results(seeds, chosen_lang)
         elif seeds and seeds.get("skipped"):
             print("  Onboarding skipped by user")
     else:
-        print(f"\n[Phase 8.5] Interactive onboarding... (skipped)")
+        # Path C: Non-TTY without seeds → error
+        print(f"\n[Phase 8.5] Onboarding...")
+        print("ERROR: Non-interactive mode requires --seeds <path-to-json>")
+        print("Create a JSON file with keys: language, name, role_and_context,")
+        print("work_activities, collaboration_style, output_style, preferences_and_tools")
+        sys.exit(1)
 
     # Phase 9: Bootstrap agent (background)
     bootstrap_launched = False
