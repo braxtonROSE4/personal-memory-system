@@ -199,7 +199,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "name": "Alice",
   "roles": ["product_manager", "founder_ceo"],
   "roles_supplement": "also do some growth experiments",
-  "role_context": "Building an AI browser called ego, 5-person team",
+  "role_context": "Building a SaaS analytics tool, small team",
   "stage": "MVP / Building",
   "stage_supplement": "just launched 2 weeks ago, still fixing bugs",
   "domains": ["Product", "Competitors", "Customers", "Growth", "Fundraising", "Hiring", "Finance"],
@@ -210,7 +210,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "output_style": "default",
   "preferences_and_tools": "Don't use em dashes",
   "completed": true,
-  "role_and_context": "Product Manager / Founder (also do some growth experiments), Building an AI browser called ego, 5-person team"
+  "role_and_context": "Product Manager / Founder (also do some growth experiments), Building a SaaS analytics tool, small team"
 }
 EOF
 
@@ -507,7 +507,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "name": "Alice",
   "roles": ["product_manager", "founder_ceo"],
   "roles_supplement": "也兼做一些增长实验",
-  "role_context": "在一个 5 人创业团队做一个叫 ego 的 AI 浏览器",
+  "role_context": "在一个创业团队做一个叫 TaskFlow 的 SaaS 工具",
   "stage": "MVP 开发中",
   "stage_supplement": "刚上线 2 周，还在修 bug",
   "domains": ["Product", "Competitors", "Customers", "Growth", "Fundraising", "Hiring", "Finance"],
@@ -518,7 +518,7 @@ cat > /tmp/pms-seeds.json << 'EOF'
   "output_style": "default",
   "preferences_and_tools": "不要用破折号",
   "completed": true,
-  "role_and_context": "产品经理 / 创始人（也兼做一些增长实验），在一个 5 人创业团队做一个叫 ego 的 AI 浏览器"
+  "role_and_context": "产品经理 / 创始人（也兼做一些增长实验），在一个创业团队做一个叫 TaskFlow 的 SaaS 工具"
 }
 EOF
 

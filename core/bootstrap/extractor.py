@@ -1032,9 +1032,9 @@ def humanize_project_name(raw_name: str, name_mapping: dict[str, str] | None = N
     """Convert a raw project identifier to a human-readable name.
 
     Handles three input types:
-    1. Encoded dir names: -Users-david-Downloads-ego-prototype-5
-    2. Real file paths:   /Users/david/Desktop/ego-prototype-5
-    3. Already clean:     ego-prototype-5
+    1. Encoded dir names: -Users-david-Downloads-my-webapp-5
+    2. Real file paths:   /Users/david/Desktop/my-webapp-5
+    3. Already clean:     my-webapp-5
 
     Args:
         raw_name: The raw project name/path to humanize.
@@ -1055,7 +1055,7 @@ def humanize_project_name(raw_name: str, name_mapping: dict[str, str] | None = N
     # Step 2: If it's a real file path (starts with /)
     if path_to_process or (raw_name.startswith("/") and "/" in raw_name[1:]):
         real_path = path_to_process or raw_name
-        parts = Path(real_path).parts  # ('/', 'Users', 'david', 'Desktop', 'ego')
+        parts = Path(real_path).parts  # ('/', 'Users', 'david', 'Desktop', 'my-webapp')
 
         # Skip root and known prefixes
         meaningful = []
