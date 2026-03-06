@@ -36,32 +36,6 @@ from lib.transcript import (
 from lib.messages import msg
 
 
-def transcript_path_to_cc_ref(transcript_path: str) -> str:
-    """Convert a transcript file path to cc:// reference format.
-
-    Example:
-        /Users/lisikai/.claude/projects/-Users-lisikai-Desktop-----/abc.jsonl
-        → cc://-Users-lisikai-Desktop-----/abc.jsonl
-
-    Returns empty string if path is empty or doesn't match expected pattern.
-    """
-    if not transcript_path:
-        return ""
-    try:
-        p = Path(transcript_path)
-        # Expected: .../.claude/projects/<project-dir-name>/<file>
-        parts = p.parts
-        # Find "projects" in the path
-        for i, part in enumerate(parts):
-            if part == "projects" and i + 2 < len(parts):
-                project_dir = parts[i + 1]
-                remaining = "/".join(parts[i + 2:])
-                return f"cc://{project_dir}/{remaining}"
-        return ""
-    except Exception:
-        return ""
-
-
 # Domain detection keywords (bilingual)
 DOMAIN_KEYWORDS_ZH = {
     "PRD": {"PRD": 3, "产品设计": 2, "功能设计": 2, "产品": 1},
@@ -194,6 +168,18 @@ def extract_agent_summary(transcript_path: str) -> Optional[dict]:
     return None
 
 
+def _transcript_to_cc_ref(transcript_path: str) -> str:
+    """将绝对 transcript_path 转为 cc:// 引用格式。
+
+    /Users/x/.claude/projects/-Users-x-Desktop-project/abc.jsonl
+    → cc://-Users-x-Desktop-project/abc.jsonl
+    """
+    p = Path(transcript_path)
+    if p.suffix == '.jsonl' and 'projects' in p.parts:
+        return f"cc://{p.parent.name}/{p.name}"
+    return ""
+
+
 def generate_session_summary(transcript_path: str, hook_input: dict, lang: str = "en") -> Optional[str]:
     """Generate structured session summary MD.
 
@@ -233,12 +219,9 @@ def _build_summary_from_agent(
     """Build session summary from Agent-provided structured data."""
     domain = agent_summary.get("domain", msg("domain_general", lang))
 
-    cc_ref = transcript_path_to_cc_ref(transcript_path)
-    parts = []
-    if cc_ref:
-        parts.extend(["---", f"transcript_ref: {cc_ref}", "---", ""])
+    cc_ref = _transcript_to_cc_ref(transcript_path) if transcript_path else ""
 
-    parts.extend([
+    parts = [
         msg("summary_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
         "",
         msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
@@ -246,7 +229,7 @@ def _build_summary_from_agent(
         msg("summary_reason", lang, reason=hook_input.get('reason', 'unknown')),
         msg("summary_domain", lang, domain=domain),
         "",
-    ])
+    ]
 
     # Task
     task = agent_summary.get("task", "")
@@ -288,7 +271,10 @@ def _build_summary_from_agent(
     _append_learnings_and_checklist(parts, work_data, transcript_path, lang)
 
     parts.append("")
-    return "\n".join(parts)
+    result = "\n".join(parts)
+    if cc_ref:
+        result = f"---\ntranscript_ref: {cc_ref}\n---\n{result}"
+    return result
 
 
 def _build_summary_degraded(
@@ -302,12 +288,9 @@ def _build_summary_degraded(
     all_text = " ".join(user_requests)
     domain = detect_domain(all_text, lang)
 
-    cc_ref = transcript_path_to_cc_ref(transcript_path)
-    parts = []
-    if cc_ref:
-        parts.extend(["---", f"transcript_ref: {cc_ref}", "---", ""])
+    cc_ref = _transcript_to_cc_ref(transcript_path) if transcript_path else ""
 
-    parts.extend([
+    parts = [
         msg("summary_degraded_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
         "",
         msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
@@ -317,7 +300,7 @@ def _build_summary_degraded(
         "",
         msg("summary_user_requests", lang),
         "",
-    ])
+    ]
 
     for i, req in enumerate(user_requests, 1):
         parts.append(f"{i}. {req}")
@@ -361,7 +344,10 @@ def _build_summary_degraded(
     _append_learnings_and_checklist(parts, work_data, transcript_path, lang)
 
     parts.append("")
-    return "\n".join(parts)
+    result = "\n".join(parts)
+    if cc_ref:
+        result = f"---\ntranscript_ref: {cc_ref}\n---\n{result}"
+    return result
 
 
 def _append_learnings_and_checklist(

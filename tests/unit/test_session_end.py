@@ -310,3 +310,91 @@ class TestCleanupCurrentWork:
         monkeypatch.setattr(session_end, 'CURRENT_WORK_FILE', work_file)
 
         session_end.cleanup_current_work()  # Should not raise
+
+
+class TestTranscriptToCcRef:
+    """Test _transcript_to_cc_ref()"""
+
+    def test_valid_path(self):
+        """Normal path converts to cc:// format"""
+        path = "/Users/x/.claude/projects/-Users-x-Desktop-project/abc.jsonl"
+        result = session_end._transcript_to_cc_ref(path)
+        assert result == "cc://-Users-x-Desktop-project/abc.jsonl"
+
+    def test_non_jsonl(self):
+        """Non-JSONL file returns empty string"""
+        path = "/Users/x/.claude/projects/-Users-x-Desktop-project/abc.txt"
+        result = session_end._transcript_to_cc_ref(path)
+        assert result == ""
+
+    def test_no_projects_dir(self):
+        """Path without 'projects' returns empty string"""
+        path = "/tmp/some-dir/abc.jsonl"
+        result = session_end._transcript_to_cc_ref(path)
+        assert result == ""
+
+    def test_empty_path(self):
+        """Empty path returns empty string"""
+        result = session_end._transcript_to_cc_ref("")
+        assert result == ""
+
+
+class TestSummaryFrontmatter:
+    """Test that session summaries include frontmatter with transcript_ref"""
+
+    def test_agent_summary_has_frontmatter(self, tmp_path):
+        """Agent path summary includes YAML frontmatter with transcript_ref"""
+        transcript = tmp_path / "transcript.jsonl"
+        transcript.write_text(
+            '{"type":"human","message":{"content":"hello"}}\n'
+            '{"type":"assistant","message":{"content":"Done!\\n\\n---session-summary---\\nDomain: 产品/PRD\\nTask: 测试任务\\nDecisions: 无\\nTODOs: 无\\n---end-summary---"}}\n'
+        )
+        # Simulate that transcript is in a projects dir
+        projects_dir = tmp_path / ".claude" / "projects" / "-test-project"
+        projects_dir.mkdir(parents=True)
+        actual_transcript = projects_dir / "session.jsonl"
+        actual_transcript.write_text(transcript.read_text())
+
+        summary = session_end.generate_session_summary(
+            str(actual_transcript),
+            {"reason": "user_exit"},
+            lang="zh"
+        )
+        assert summary is not None
+        assert "---\ntranscript_ref: cc://-test-project/session.jsonl\n---" in summary
+
+    def test_degraded_summary_has_frontmatter(self, tmp_path):
+        """Degraded path summary includes YAML frontmatter with transcript_ref"""
+        # Create transcript in projects dir structure (no agent summary block)
+        projects_dir = tmp_path / ".claude" / "projects" / "-my-project"
+        projects_dir.mkdir(parents=True)
+        transcript = projects_dir / "session.jsonl"
+        transcript.write_text(
+            '{"type":"human","message":{"content":"hello world greeting"}}\n'
+            '{"type":"assistant","message":{"content":"hi there how are you doing today"}}\n'
+        )
+
+        summary = session_end.generate_session_summary(
+            str(transcript),
+            {"reason": "user_exit"},
+            lang="zh"
+        )
+        assert summary is not None
+        assert "---\ntranscript_ref: cc://-my-project/session.jsonl\n---" in summary
+
+    def test_no_frontmatter_without_projects_path(self, tmp_path):
+        """No frontmatter when transcript is not in projects dir"""
+        transcript = tmp_path / "transcript.jsonl"
+        transcript.write_text(
+            '{"type":"human","message":{"content":"hello world greeting"}}\n'
+            '{"type":"assistant","message":{"content":"hi there how are you doing today"}}\n'
+        )
+
+        summary = session_end.generate_session_summary(
+            str(transcript),
+            {"reason": "user_exit"},
+            lang="zh"
+        )
+        assert summary is not None
+        # No frontmatter since path is not in projects dir
+        assert "transcript_ref:" not in summary

@@ -8,7 +8,6 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { existsSync, readFileSync, statSync, readdirSync } from "fs";
 import { join, resolve, dirname } from "path";
-import { homedir } from "os";
 import { fileURLToPath } from "url";
 import { getEmbeddingProvider, hasVectorSupport } from "./embeddings.js";
 
@@ -26,6 +25,7 @@ export interface SearchResult {
   score: number;
   source: "hybrid" | "vector" | "fts";
   sourceType: "pms" | "cc_history";
+  transcriptRef?: string;  // 会话摘要指向的原始对话路径（Tiered Retrieval）
 }
 
 let _db: Database.Database | null = null;
@@ -299,15 +299,27 @@ export async function search(
     }
   }
 
+  // PMS 来源加权 1.2x（结构化记忆优先于对话历史）
+  if (merged.length > 0) {
+    const getPath = db.prepare("SELECT path FROM chunks WHERE id = ?");
+    for (const item of merged) {
+      const row = getPath.get(item.chunkId) as { path: string } | undefined;
+      if (row && !row.path.startsWith("cc://")) {
+        item.score *= 1.2;
+      }
+    }
+  }
+
   // 排序 + 取 top N
   merged.sort((a, b) => b.score - a.score);
   const topN = merged.slice(0, maxResults);
 
-  // 获取 chunk 详情并确定 sourceType + 应用权重
+  // 获取 chunk 详情
   const getChunk = db.prepare(
     "SELECT path, line_start, line_end, text FROM chunks WHERE id = ?"
   );
-  const weighted: { result: SearchResult; rawScore: number }[] = [];
+
+  const results: SearchResult[] = [];
   for (const item of topN) {
     const chunk = getChunk.get(item.chunkId) as {
       path: string;
@@ -317,150 +329,33 @@ export async function search(
     } | undefined;
 
     if (chunk) {
-      const sourceType: SearchResult["sourceType"] = chunk.path.startsWith("cc://")
-        ? "cc_history"
-        : "pms";
-
-      // PMS source weighting: boost PMS results by 1.2×
-      const weightedScore = sourceType === "pms" ? item.score * 1.2 : item.score;
-
-      weighted.push({
-        rawScore: weightedScore,
-        result: {
-          path: chunk.path,
-          lineStart: chunk.line_start,
-          lineEnd: chunk.line_end,
-          text: chunk.text,
-          score: Math.round(weightedScore * 1000) / 1000,
-          source: item.source,
-          sourceType,
-        },
+      const sourceType = chunk.path.startsWith("cc://") ? "cc_history" as const : "pms" as const;
+      results.push({
+        path: chunk.path,
+        lineStart: chunk.line_start,
+        lineEnd: chunk.line_end,
+        text: chunk.text,
+        score: Math.round(item.score * 1000) / 1000,
+        source: item.source,
+        sourceType,
       });
     }
   }
 
-  // Re-sort after applying source type weighting
-  weighted.sort((a, b) => b.rawScore - a.rawScore);
-
-  return weighted.map((w) => w.result);
-}
-
-/**
- * Resolve a cc:// path to an actual filesystem path.
- * Format: cc://projectDirName/sessionId.jsonl
- * Example: cc://-Users-lisikai-Desktop-----/abc123.jsonl
- */
-export function resolveCcPath(ccPath: string): string | null {
-  const prefix = "cc://";
-  if (!ccPath.startsWith(prefix)) return null;
-
-  const rest = ccPath.slice(prefix.length);
-  const slashIdx = rest.indexOf("/");
-  if (slashIdx === -1) return null;
-
-  const projectDir = rest.slice(0, slashIdx);
-  const fileName = rest.slice(slashIdx + 1);
-
-  const fullPath = join(homedir(), ".claude", "projects", projectDir, fileName);
-  if (!existsSync(fullPath)) return null;
-  return fullPath;
-}
-
-interface JsonlMessage {
-  index: number;
-  timestamp: string;
-  role: "user" | "assistant";
-  text: string;
-}
-
-/**
- * Parse JSONL conversation file and format as readable markdown.
- * Only includes user and assistant messages (skips meta, progress, tool_use, etc.).
- */
-export function formatJsonlAsConversation(
-  content: string,
-  fromMsg?: number,
-  msgCount?: number
-): string {
-  const messages: JsonlMessage[] = [];
-
-  for (const line of content.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const obj = JSON.parse(line);
-      const type = obj.type;
-      const isMeta = obj.isMeta === true;
-
-      if (type === "user" && !isMeta) {
-        const msgContent = obj.message?.content;
-        let text = "";
-        if (typeof msgContent === "string") {
-          text = msgContent;
-        } else if (Array.isArray(msgContent)) {
-          text = msgContent
-            .filter((b: any) => b.type === "text")
-            .map((b: any) => b.text || "")
-            .join("\n");
-        }
-        // Skip command messages and empty
-        if (!text.trim() || text.includes("<command-name>") || text.includes("<local-command")) continue;
-        messages.push({
-          index: messages.length + 1,
-          timestamp: obj.timestamp || "",
-          role: "user",
-          text: text.trim(),
-        });
-      } else if (type === "assistant" && !isMeta) {
-        const msgContent = obj.message?.content;
-        let text = "";
-        if (typeof msgContent === "string") {
-          text = msgContent;
-        } else if (Array.isArray(msgContent)) {
-          text = msgContent
-            .filter((b: any) => b.type === "text")
-            .map((b: any) => b.text || "")
-            .join("\n");
-        }
-        if (!text.trim()) continue;
-        // Truncate very long assistant messages
-        if (text.length > 500) {
-          text = text.slice(0, 500) + "...(truncated)";
-        }
-        messages.push({
-          index: messages.length + 1,
-          timestamp: obj.timestamp || "",
-          role: "assistant",
-          text: text.trim(),
-        });
+  // 为会话摘要结果注入 transcriptRef（Tiered Retrieval）
+  try {
+    const getSessionRef = db.prepare(
+      "SELECT transcript_ref FROM session_refs WHERE summary_path = ?"
+    );
+    for (const r of results) {
+      if (r.path.startsWith(".claude/memory/sessions/")) {
+        const ref = getSessionRef.get(r.path) as { transcript_ref: string } | undefined;
+        if (ref) r.transcriptRef = ref.transcript_ref;
       }
-    } catch {
-      // Skip malformed lines
     }
-  }
+  } catch { /* session_refs 表可能不存在（旧 DB），跳过 */ }
 
-  const total = messages.length;
-  if (total === 0) return "（无可显示的对话消息）";
-
-  // Pagination: fromMsg is 1-based message index
-  const startIdx = fromMsg ? Math.max(0, fromMsg - 1) : 0;
-  const endIdx = msgCount ? Math.min(total, startIdx + msgCount) : total;
-  const slice = messages.slice(startIdx, endIdx);
-
-  const roleLabel = (r: "user" | "assistant") =>
-    r === "user" ? "**[用户]**" : "**[助手]**";
-
-  const lines: string[] = [];
-  lines.push(`共 ${total} 条消息（显示 #${startIdx + 1}-#${endIdx}）\n`);
-
-  for (const msg of slice) {
-    const ts = msg.timestamp ? ` _${msg.timestamp}_` : "";
-    lines.push(`### #${msg.index}${ts}`);
-    lines.push(roleLabel(msg.role));
-    lines.push(msg.text);
-    lines.push("\n---\n");
-  }
-
-  return lines.join("\n");
+  return results;
 }
 
 export function getFileContent(
@@ -468,15 +363,6 @@ export function getFileContent(
   fromLine?: number,
   lines?: number
 ): string | null {
-  // Handle cc:// paths
-  if (path.startsWith("cc://")) {
-    const resolvedPath = resolveCcPath(path);
-    if (!resolvedPath) return null;
-
-    const content = readFileSync(resolvedPath, "utf-8");
-    return formatJsonlAsConversation(content, fromLine, lines);
-  }
-
   const fullPath = join(PROJECT_DIR, path);
   try {
     const stat = statSync(fullPath);
@@ -500,70 +386,110 @@ export function getFileContent(
   }
 }
 
-/**
- * 在指定文件的 chunks 中搜索匹配内容
- */
-export function searchInFile(
-  filePath: string,
+// ── Tier 2: 定向搜索 ─────────────────────────────────────
+export function searchWithinSource(
+  sourcePath: string,
   query: string,
-  maxResults: number = 5
+  maxResults: number = 10,
+  minScore: number = 0.05
 ): SearchResult[] {
   const db = getDb();
   if (!db) return [];
 
-  // 检查该文件是否有 chunks
-  const countRow = db
-    .prepare("SELECT COUNT(*) as cnt FROM chunks WHERE path = ?")
-    .get(filePath) as { cnt: number };
-
-  if (countRow.cnt === 0) return [];
-
-  // 分词
   const terms = hasCJK(query)
     ? segmentCJK(query)
-    : query.split(/\s+/).filter((t) => t.length > 0);
-
+    : query.split(/\s+/).filter(t => t.length > 0);
   if (terms.length === 0) return [];
 
-  // LIKE 搜索，限定 path
+  // 限定 path 的 LIKE 搜索
   const conditions = terms.map((_, i) => `text LIKE :term${i}`).join(" OR ");
-  const sql = `SELECT id, line_start, line_end, text FROM chunks WHERE path = :path AND (${conditions}) LIMIT ${maxResults * 3}`;
+  const sql = `SELECT id, path, line_start, line_end, text FROM chunks
+               WHERE path = :sourcePath AND (${conditions})
+               LIMIT ${maxResults * 3}`;
 
-  const params: Record<string, string> = { path: filePath };
-  for (let i = 0; i < terms.length; i++) {
-    params[`term${i}`] = `%${terms[i]}%`;
-  }
+  const params: Record<string, string> = { sourcePath };
+  terms.forEach((t, i) => { params[`term${i}`] = `%${t}%`; });
 
-  const rows = db.prepare(sql).all(params) as {
-    id: number;
-    line_start: number;
-    line_end: number;
-    text: string;
-  }[];
+  try {
+    const rows = db.prepare(sql).all(params) as {
+      id: number; path: string; line_start: number; line_end: number; text: string;
+    }[];
 
-  // 按匹配 term 数量打分
-  const scored: SearchResult[] = [];
-  for (const row of rows) {
-    let matchCount = 0;
-    for (const term of terms) {
-      if (row.text.includes(term)) matchCount++;
-    }
-    const score = matchCount / terms.length;
-    if (score > 0) {
-      scored.push({
-        path: filePath,
+    const results: SearchResult[] = rows.map(row => {
+      const matchCount = terms.filter(t => row.text.includes(t)).length;
+      return {
+        path: row.path,
         lineStart: row.line_start,
         lineEnd: row.line_end,
         text: row.text,
-        score: Math.round(score * 1000) / 1000,
-        source: "fts",
-        sourceType: filePath.startsWith("cc://") ? "cc_history" : "pms",
-      });
-    }
-  }
+        score: Math.round((matchCount / terms.length) * 1000) / 1000,
+        source: "fts" as const,
+        sourceType: row.path.startsWith("cc://") ? "cc_history" as const : "pms" as const,
+      };
+    }).filter(r => r.score >= minScore);
 
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, maxResults);
+    results.sort((a, b) => b.score - a.score);
+    return results.slice(0, maxResults);
+  } catch { return []; }
+}
+
+// ── Tier 3: cc:// 路径解析 + JSONL 格式化 ────────────────
+function resolveCcPath(ccPath: string): string | null {
+  const match = ccPath.match(/^cc:\/\/(.+?)\/(.+)$/);
+  if (!match) return null;
+  const [, projectDirName, fileName] = match;
+  const home = process.env.HOME || "/tmp";
+  const resolved = join(home, ".claude", "projects", projectDirName, fileName);
+  return existsSync(resolved) ? resolved : null;
+}
+
+export function getJsonlContent(
+  ccPath: string,
+  fromMsg?: number,
+  msgCount?: number
+): string | null {
+  const absPath = resolveCcPath(ccPath);
+  if (!absPath) return null;
+
+  try {
+    const raw = readFileSync(absPath, "utf-8");
+    const entries = raw.split("\n").filter(l => l.trim());
+
+    const messages: string[] = [];
+    for (const line of entries) {
+      try {
+        const obj = JSON.parse(line);
+        if (!["user", "assistant", "human"].includes(obj.type)) continue;
+
+        const role = obj.type === "human" ? "user" : obj.type;
+        const ts = obj.timestamp || "";
+        let content = "";
+        const msg = obj.message;
+        if (typeof msg?.content === "string") content = msg.content;
+        else if (Array.isArray(msg?.content)) {
+          content = msg.content
+            .filter((p: any) => p.type === "text")
+            .map((p: any) => p.text || "").join("\n");
+        }
+        content = content.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+        if (!content || content.length < 10) continue;
+        // 跳过 Claude Code 内部元数据（与 indexer SKIP_CONTENT_PATTERNS 一致）
+        if (/^<local-command/.test(content) || /^<command-name>/.test(content)) continue;
+
+        const prefix = role === "user" ? "**[用户]**" : "**[助手]**";
+        const tsLabel = ts ? ` _${ts}_` : "";
+        messages.push(`### #${messages.length + 1}${tsLabel}\n${prefix}\n${content}`);
+      } catch { continue; }
+    }
+
+    if (messages.length === 0) return null;
+
+    const start = fromMsg ? Math.max(0, fromMsg - 1) : 0;
+    const end = msgCount ? start + msgCount : messages.length;
+    const sliced = messages.slice(start, end);
+
+    return `## 会话记录: ${ccPath}\n\n共 ${messages.length} 条消息（显示 #${start + 1}-#${Math.min(end, messages.length)}）\n\n${sliced.join("\n\n---\n\n")}`;
+  } catch { return null; }
 }
 
 // ── Exported for testing only ────────────────────────────
@@ -573,5 +499,4 @@ export const _internal = {
   segmentCJK,
   keywordSearch,
   resolveCcPath,
-  formatJsonlAsConversation,
 };

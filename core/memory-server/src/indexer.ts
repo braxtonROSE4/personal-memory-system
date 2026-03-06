@@ -8,9 +8,8 @@
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { readFileSync, statSync, existsSync, readdirSync } from "fs";
-import { join, relative, resolve, dirname, basename } from "path";
+import { join, relative, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import os from "os";
 import { getEmbeddingProvider, hasVectorSupport } from "./embeddings.js";
 
 // ── 配置 ──────────────────────────────────────────────────
@@ -38,6 +37,27 @@ const EXCLUDE_NAMES = new Set([
 // 分块参数
 const CHUNK_LINES = 20;
 const CHUNK_OVERLAP = 4;
+
+// ── YAML frontmatter 解析（Tiered Retrieval）──────────────
+export function extractTranscriptRef(content: string): string | null {
+  const match = content.match(/^---\s*\ntranscript_ref:\s*(.+)\n---/);
+  return match ? match[1].trim() : null;
+}
+
+// ── JSONL 对话历史索引配置 ────────────────────────────────
+const CC_PROJECTS_DIR = join(
+  process.env.HOME || "/tmp",
+  ".claude", "projects"
+);
+
+const INDEXABLE_TYPES = new Set(["user", "assistant"]);
+
+const SKIP_CONTENT_PATTERNS = [
+  /^<local-command/,
+  /^<command-name>/,
+  /^<local-command-stdout>/,
+  /^<local-command-caveat>/,
+];
 
 // ── 工具函数 ──────────────────────────────────────────────
 function collectMdFiles(): { absPath: string; relPath: string }[] {
@@ -97,141 +117,99 @@ function chunkText(
   return chunks;
 }
 
-// ── JSONL 对话历史 ──────────────────────────────────────────
-const CLAUDE_PROJECTS_DIR = join(
-  process.env.HOME || os.homedir(),
-  ".claude",
-  "projects"
-);
+// ── JSONL 对话历史解析 ──────────────────────────────────────
 
-const JSONL_SKIP_TYPES = new Set([
-  "progress",
-  "file-history-snapshot",
-  "queue-operation",
-  "summary",
-  "result",
-  "tool_use",
-  "tool_result",
-]);
-
-const JSONL_CHUNK_MESSAGES = 20;
-
-interface ParsedMessage {
-  role: string;
-  content: string;
-  timestamp?: string;
-  sessionId?: string;
+interface JsonlMessage {
+  text: string;
+  sessionId: string;
+  timestamp: string;
+  role: "user" | "assistant";
 }
 
-function collectJsonlFiles(): { absPath: string; ccPath: string }[] {
-  const files: { absPath: string; ccPath: string }[] = [];
+function collectJsonlFiles(): { absPath: string; relPath: string; projectName: string }[] {
+  const files: { absPath: string; relPath: string; projectName: string }[] = [];
+  if (!existsSync(CC_PROJECTS_DIR)) return files;
 
-  if (!existsSync(CLAUDE_PROJECTS_DIR)) return files;
-
-  let projectDirs;
+  let projectDirs: string[];
   try {
-    projectDirs = readdirSync(CLAUDE_PROJECTS_DIR, { withFileTypes: true });
-  } catch {
-    return files;
-  }
+    projectDirs = readdirSync(CC_PROJECTS_DIR, { withFileTypes: true })
+      .filter(e => e.isDirectory())
+      .map(e => e.name);
+  } catch { return files; }
 
-  for (const projEntry of projectDirs) {
-    if (!projEntry.isDirectory()) continue;
-    const projDir = join(CLAUDE_PROJECTS_DIR, projEntry.name);
-
-    let entries;
+  for (const projectName of projectDirs) {
+    const projectDir = join(CC_PROJECTS_DIR, projectName);
     try {
-      entries = readdirSync(projDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        files.push({
-          absPath: join(projDir, entry.name),
-          ccPath: `cc://${projEntry.name}/${entry.name}`,
-        });
+      const entries = readdirSync(projectDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+          files.push({
+            absPath: join(projectDir, entry.name),
+            relPath: `cc://${projectName}/${entry.name}`,
+            projectName,
+          });
+        }
       }
-    }
+    } catch { continue; }
   }
-
   return files;
 }
 
-function parseJsonlMessages(content: string): ParsedMessage[] {
-  const messages: ParsedMessage[] = [];
-  const lines = content.split("\n");
+function parseJsonlFile(absPath: string): JsonlMessage[] {
+  const messages: JsonlMessage[] = [];
+  let content: string;
+  try { content = readFileSync(absPath, "utf-8"); }
+  catch { return messages; }
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    let parsed: any;
+  for (const line of content.split("\n")) {
+    if (!line.trim()) continue;
     try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
+      const obj = JSON.parse(line);
+      if (!INDEXABLE_TYPES.has(obj.type)) continue;
 
-    if (!parsed.type || JSONL_SKIP_TYPES.has(parsed.type)) continue;
-    if (parsed.type !== "user" && parsed.type !== "assistant") continue;
+      const msg = obj.message;
+      if (!msg) continue;
 
-    // Extract text content — handle both string and array content formats
-    let textContent = "";
-    if (typeof parsed.message?.content === "string") {
-      textContent = parsed.message.content;
-    } else if (Array.isArray(parsed.message?.content)) {
-      textContent = parsed.message.content
-        .filter((block: any) => block.type === "text" && block.text)
-        .map((block: any) => block.text)
-        .join("\n");
-    }
+      // 提取文本内容
+      let text = "";
+      if (typeof msg.content === "string") {
+        text = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        text = msg.content
+          .filter((p: any) => p.type === "text")
+          .map((p: any) => p.text || "")
+          .join("\n");
+      }
 
-    if (!textContent.trim()) continue;
+      // 跳过低价值内容
+      if (!text || text.length < 20) continue;
+      if (SKIP_CONTENT_PATTERNS.some(p => p.test(text))) continue;
 
-    messages.push({
-      role: parsed.type,
-      content: textContent.trim(),
-      timestamp: parsed.timestamp || undefined,
-      sessionId: parsed.sessionId || undefined,
-    });
+      // 清理 system-reminder 标签
+      text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+      if (text.length < 20) continue;
+
+      messages.push({
+        text,
+        sessionId: obj.sessionId || "",
+        timestamp: obj.timestamp || "",
+        role: obj.type as "user" | "assistant",
+      });
+    } catch { continue; }
   }
-
   return messages;
 }
 
 function chunkJsonlMessages(
-  messages: ParsedMessage[],
-  ccPath: string
+  messages: JsonlMessage[],
+  relPath: string
 ): { text: string; lineStart: number; lineEnd: number }[] {
-  const chunks: { text: string; lineStart: number; lineEnd: number }[] = [];
-
-  for (let i = 0; i < messages.length; i += JSONL_CHUNK_MESSAGES) {
-    const slice = messages.slice(i, i + JSONL_CHUNK_MESSAGES);
-    const text = slice
-      .map((m) => `[${m.role}] ${m.content}`)
-      .join("\n\n");
-
-    if (text.length > 10) {
-      chunks.push({
-        text,
-        lineStart: i + 1,
-        lineEnd: i + slice.length,
-      });
-    }
+  const lines: string[] = [];
+  for (const msg of messages) {
+    const prefix = msg.role === "user" ? "[用户]" : "[助手]";
+    lines.push(`${prefix} ${msg.text}`);
   }
-
-  return chunks;
-}
-
-// ── Session refs: parse YAML frontmatter ────────────────────
-function parseTranscriptRef(content: string): string | null {
-  const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (!match) return null;
-  const yaml = match[1];
-  const refMatch = yaml.match(/^transcript_ref:\s*(.+)$/m);
-  return refMatch ? refMatch[1].trim() : null;
+  return chunkText(lines.join("\n"), relPath);
 }
 
 // ── 数据库操作 ──────────────────────────────────────────────
@@ -256,7 +234,10 @@ function initDb(db: Database.Database, dimensions: number): void {
       content='chunks',
       content_rowid='id'
     );
+  `);
 
+  // session_refs：摘要 → 原始对话的映射（Tiered Retrieval）
+  db.exec(`
     CREATE TABLE IF NOT EXISTS session_refs (
       summary_path TEXT PRIMARY KEY,
       transcript_ref TEXT NOT NULL
@@ -313,6 +294,11 @@ function deleteFileChunks(db: Database.Database, path: string): void {
 
   db.prepare("DELETE FROM chunks WHERE path = ?").run(path);
   db.prepare("DELETE FROM files WHERE path = ?").run(path);
+
+  // 同步清理 session_refs（Tiered Retrieval）
+  try {
+    db.prepare("DELETE FROM session_refs WHERE summary_path = ?").run(path);
+  } catch { /* 表可能不存在 */ }
 }
 
 // ── 主流程 ──────────────────────────────────────────────
@@ -349,15 +335,22 @@ async function main() {
   const provider = getEmbeddingProvider();
   initDb(db, provider.dimensions);
 
-  // 收集文件
-  const files = collectMdFiles();
-  const jsonlFiles = collectJsonlFiles();
-  console.error(`[indexer] Found ${files.length} MD files and ${jsonlFiles.length} JSONL files to check`);
-
-  // 对比 mtime 确定需要重索引的文件
+  // 共享的 prepared statements 和累加器
   const getFileMtime = db.prepare("SELECT mtime_ms FROM files WHERE path = ?");
-  const filesToIndex: typeof files = [];
+  const insertFile = db.prepare(
+    "INSERT OR REPLACE INTO files (path, mtime_ms) VALUES (?, ?)"
+  );
+  const insertChunk = db.prepare(
+    "INSERT INTO chunks (path, line_start, line_end, text) VALUES (?, ?, ?, ?)"
+  );
+  let totalChunks = 0;
+  const allChunksForEmbedding: { id: number; text: string }[] = [];
 
+  // ── MD 文件索引 ──────────────────────────────────────────
+  const files = collectMdFiles();
+  console.error(`[indexer] Found ${files.length} MD files to check`);
+
+  const filesToIndex: typeof files = [];
   for (const file of files) {
     try {
       const stat = statSync(file.absPath);
@@ -365,7 +358,6 @@ async function main() {
       const row = getFileMtime.get(file.relPath) as
         | { mtime_ms: number }
         | undefined;
-
       if (!row || row.mtime_ms !== currentMtime) {
         filesToIndex.push(file);
       }
@@ -373,136 +365,125 @@ async function main() {
       // 文件不可读，跳过
     }
   }
+  console.error(`[indexer] ${filesToIndex.length} MD files need indexing`);
 
-  // JSONL mtime check
+  // ── JSONL 对话历史索引 ──────────────────────────────────
+  const jsonlFiles = collectJsonlFiles();
+  console.error(`[indexer] Found ${jsonlFiles.length} JSONL files to check`);
+
   const jsonlToIndex: typeof jsonlFiles = [];
-  for (const jf of jsonlFiles) {
+  for (const file of jsonlFiles) {
     try {
-      const stat = statSync(jf.absPath);
+      const stat = statSync(file.absPath);
       const currentMtime = Math.floor(stat.mtimeMs);
-      const row = getFileMtime.get(jf.ccPath) as
+      const row = getFileMtime.get(file.relPath) as
         | { mtime_ms: number }
         | undefined;
-
       if (!row || row.mtime_ms !== currentMtime) {
-        jsonlToIndex.push(jf);
+        jsonlToIndex.push(file);
       }
-    } catch {
-      // 文件不可读，跳过
-    }
+    } catch { continue; }
   }
+  console.error(`[indexer] ${jsonlToIndex.length} JSONL files need indexing`);
 
-  console.error(`[indexer] ${filesToIndex.length} MD files and ${jsonlToIndex.length} JSONL files need indexing`);
-
-  // 清理已删除的文件（MD + JSONL）
-  const allIndexedPaths = new Set([
-    ...files.map((f) => f.relPath),
-    ...jsonlFiles.map((jf) => jf.ccPath),
-  ]);
+  // ── 清理已删除的文件（MD + JSONL）──────────────────────
+  const allMdPaths = new Set(files.map((f) => f.relPath));
+  const allJsonlPaths = new Set(jsonlFiles.map(f => f.relPath));
   const dbPaths = db
     .prepare("SELECT path FROM files")
     .all() as { path: string }[];
   for (const { path } of dbPaths) {
-    if (!allIndexedPaths.has(path)) {
-      deleteFileChunks(db, path);
-      console.error(`[indexer] Removed deleted file: ${path}`);
+    if (path.startsWith("cc://")) {
+      if (!allJsonlPaths.has(path)) {
+        deleteFileChunks(db, path);
+        console.error(`[indexer] Removed deleted JSONL: ${path}`);
+      }
+    } else {
+      if (!allMdPaths.has(path)) {
+        deleteFileChunks(db, path);
+        console.error(`[indexer] Removed deleted file: ${path}`);
+      }
     }
   }
 
+  // ── 早退：无需索引 ────────────────────────────────────
   if (filesToIndex.length === 0 && jsonlToIndex.length === 0) {
     db.close();
     console.error("[indexer] Done (nothing to update)");
     return;
   }
 
-  // 索引文件
-  const insertFile = db.prepare(
-    "INSERT OR REPLACE INTO files (path, mtime_ms) VALUES (?, ?)"
-  );
-  const insertChunk = db.prepare(
-    "INSERT INTO chunks (path, line_start, line_end, text) VALUES (?, ?, ?, ?)"
-  );
-  const insertSessionRef = db.prepare(
-    "INSERT OR REPLACE INTO session_refs (summary_path, transcript_ref) VALUES (?, ?)"
-  );
+  // ── 索引 MD 文件 ─────────────────────────────────────────
+  if (filesToIndex.length > 0) {
+    const insertSessionRef = db.prepare(
+      "INSERT OR REPLACE INTO session_refs (summary_path, transcript_ref) VALUES (?, ?)"
+    );
+    const mdTransaction = db.transaction(() => {
+      for (const file of filesToIndex) {
+        deleteFileChunks(db, file.relPath);
 
-  let totalChunks = 0;
-  const allChunksForEmbedding: { id: number; text: string }[] = [];
+        let content: string;
+        try {
+          content = readFileSync(file.absPath, "utf-8");
+        } catch {
+          continue;
+        }
 
-  const indexTransaction = db.transaction(() => {
-    // Index MD files
-    for (const file of filesToIndex) {
-      // 删除旧数据
-      deleteFileChunks(db, file.relPath);
+        const stat = statSync(file.absPath);
+        insertFile.run(file.relPath, Math.floor(stat.mtimeMs));
 
-      // 读取文件
-      let content: string;
-      try {
-        content = readFileSync(file.absPath, "utf-8");
-      } catch {
-        continue;
-      }
+        // 如果是 session 文件，提取并存储 transcript_ref
+        if (file.relPath.startsWith(".claude/memory/sessions/")) {
+          const ref = extractTranscriptRef(content);
+          if (ref) {
+            insertSessionRef.run(file.relPath, ref);
+          }
+        }
 
-      const stat = statSync(file.absPath);
-      insertFile.run(file.relPath, Math.floor(stat.mtimeMs));
-
-      // Session summary: extract transcript_ref from YAML frontmatter
-      if (file.relPath.startsWith(".claude/memory/sessions/")) {
-        const transcriptRef = parseTranscriptRef(content);
-        if (transcriptRef) {
-          insertSessionRef.run(file.relPath, transcriptRef);
+        const chunks = chunkText(content, file.relPath);
+        for (const chunk of chunks) {
+          const result = insertChunk.run(
+            file.relPath,
+            chunk.lineStart,
+            chunk.lineEnd,
+            chunk.text
+          );
+          allChunksForEmbedding.push({ id: Number(result.lastInsertRowid), text: chunk.text });
+          totalChunks++;
         }
       }
+    });
+    mdTransaction();
+    console.error(`[indexer] Indexed ${totalChunks} chunks from ${filesToIndex.length} MD files`);
+  }
 
-      // 分块
-      const chunks = chunkText(content, file.relPath);
-      for (const chunk of chunks) {
-        const result = insertChunk.run(
-          file.relPath,
-          chunk.lineStart,
-          chunk.lineEnd,
-          chunk.text
-        );
-        const chunkId = Number(result.lastInsertRowid);
-        allChunksForEmbedding.push({ id: chunkId, text: chunk.text });
-        totalChunks++;
+  // ── 索引 JSONL 文件 ──────────────────────────────────────
+  if (jsonlToIndex.length > 0) {
+    let jsonlChunks = 0;
+    const jsonlTransaction = db.transaction(() => {
+      for (const file of jsonlToIndex) {
+        deleteFileChunks(db, file.relPath);
+
+        const messages = parseJsonlFile(file.absPath);
+        if (messages.length === 0) continue;
+
+        const stat = statSync(file.absPath);
+        insertFile.run(file.relPath, Math.floor(stat.mtimeMs));
+
+        const chunks = chunkJsonlMessages(messages, file.relPath);
+        for (const chunk of chunks) {
+          const result = insertChunk.run(file.relPath, chunk.lineStart, chunk.lineEnd, chunk.text);
+          allChunksForEmbedding.push({ id: Number(result.lastInsertRowid), text: chunk.text });
+          jsonlChunks++;
+        }
       }
-    }
+    });
+    jsonlTransaction();
+    totalChunks += jsonlChunks;
+    console.error(`[indexer] Indexed ${jsonlChunks} chunks from ${jsonlToIndex.length} JSONL files`);
+  }
 
-    // Index JSONL files
-    for (const jf of jsonlToIndex) {
-      deleteFileChunks(db, jf.ccPath);
-
-      let content: string;
-      try {
-        content = readFileSync(jf.absPath, "utf-8");
-      } catch {
-        continue;
-      }
-
-      const stat = statSync(jf.absPath);
-      insertFile.run(jf.ccPath, Math.floor(stat.mtimeMs));
-
-      const messages = parseJsonlMessages(content);
-      const chunks = chunkJsonlMessages(messages, jf.ccPath);
-      for (const chunk of chunks) {
-        const result = insertChunk.run(
-          jf.ccPath,
-          chunk.lineStart,
-          chunk.lineEnd,
-          chunk.text
-        );
-        const chunkId = Number(result.lastInsertRowid);
-        allChunksForEmbedding.push({ id: chunkId, text: chunk.text });
-        totalChunks++;
-      }
-    }
-  });
-
-  indexTransaction();
-  console.error(`[indexer] Indexed ${totalChunks} chunks from ${filesToIndex.length + jsonlToIndex.length} files (${filesToIndex.length} MD + ${jsonlToIndex.length} JSONL)`);
-
-  // 计算 embeddings（如果有 provider）
+  // ── 计算 embeddings ──────────────────────────────────────
   if (hasVectorSupport() && allChunksForEmbedding.length > 0) {
     console.error(
       `[indexer] Computing embeddings for ${allChunksForEmbedding.length} chunks...`
@@ -541,3 +522,12 @@ main().catch((e) => {
   console.error("[indexer] Fatal error:", e);
   process.exit(1);
 });
+
+// ── Exported for testing only ────────────────────────────
+export const _internal = {
+  collectJsonlFiles,
+  parseJsonlFile,
+  chunkJsonlMessages,
+  chunkText,
+  extractTranscriptRef,
+};
