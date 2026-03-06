@@ -198,16 +198,16 @@ def install_domain(install_path, repo_root, domain_name, replacements, force=Fal
     # Create necessary subdirectories
     good_articles_map = {
         "Product": ["PRD/Good_articles_products", "projects"],
-        "Growth": ["Good_articles_growth"],
-        "Fundraising": ["Good_articles_fundraising"],
-        "Hiring": ["Good_articles_hiring"],
-        "Finance": ["Good_articles_finance"],
-        "Competitors": ["Good_articles_competitors"],
-        "Operations": ["Good_articles_operations"],
-        "Customers": ["Good_articles_customers"],
-        "Sales": ["Good_articles_sales"],
-        "Catalog": ["Good_articles_catalog"],
-        "Advertising": ["Good_articles_advertising"],
+        "Growth": ["Good_articles_growth", "projects"],
+        "Fundraising": ["Good_articles_fundraising", "projects"],
+        "Hiring": ["Good_articles_hiring", "projects"],
+        "Finance": ["Good_articles_finance", "projects"],
+        "Competitors": ["Good_articles_competitors", "projects"],
+        "Operations": ["Good_articles_operations", "projects"],
+        "Customers": ["Good_articles_customers", "projects"],
+        "Sales": ["Good_articles_sales", "projects"],
+        "Catalog": ["Good_articles_catalog", "projects"],
+        "Advertising": ["Good_articles_advertising", "projects"],
     }
     for subdir in good_articles_map.get(domain_name, []):
         (domain_dest / subdir).mkdir(parents=True, exist_ok=True)

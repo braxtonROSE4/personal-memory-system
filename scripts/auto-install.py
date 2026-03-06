@@ -384,11 +384,22 @@ def _install_domain(install_path, repo_root, domain_name, replacements, created)
         else:
             print(f"  Skipped (exists): {domain_name}/{target_name}")
 
-    if domain_name == "Product":
-        (domain_dest / "PRD" / "Good_articles_products").mkdir(parents=True, exist_ok=True)
-        (domain_dest / "projects").mkdir(parents=True, exist_ok=True)
-    elif domain_name == "Growth":
-        (domain_dest / "Good_articles_growth").mkdir(parents=True, exist_ok=True)
+    # Create subdirectories for domain
+    subdirs_map = {
+        "Product": ["PRD/Good_articles_products", "projects"],
+        "Growth": ["Good_articles_growth", "projects"],
+        "Fundraising": ["Good_articles_fundraising", "projects"],
+        "Hiring": ["Good_articles_hiring", "projects"],
+        "Finance": ["Good_articles_finance", "projects"],
+        "Competitors": ["Good_articles_competitors", "projects"],
+        "Operations": ["Good_articles_operations", "projects"],
+        "Customers": ["Good_articles_customers", "projects"],
+        "Sales": ["Good_articles_sales", "projects"],
+        "Catalog": ["Good_articles_catalog", "projects"],
+        "Advertising": ["Good_articles_advertising", "projects"],
+    }
+    for subdir in subdirs_map.get(domain_name, ["projects"]):
+        (domain_dest / subdir).mkdir(parents=True, exist_ok=True)
 
 
 def _install_hooks(install_path, repo_root, created):
