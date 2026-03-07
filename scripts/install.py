@@ -365,11 +365,11 @@ def main():
         config = load_config(args.config)
         user_name = config["user"]["name"]
         user_role = config["user"].get("role", "")
-        install_dir = str(Path(args.install_dir or "~/Documents/personal-memory").expanduser().resolve())
+        install_dir = str(Path(args.install_dir or str(get_repo_root())).expanduser().resolve())
     else:
         user_name = args.name
         user_role = args.role
-        install_dir = str(Path(args.install_dir or "~/Documents/personal-memory").expanduser().resolve())
+        install_dir = str(Path(args.install_dir or str(get_repo_root())).expanduser().resolve())
 
         if not user_name:
             print("Error: must provide --name or --config")

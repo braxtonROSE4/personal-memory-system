@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 
-DEFAULT_INSTALL_DIR = "~/Documents/personal-memory"
+DEFAULT_INSTALL_DIR = None  # None means install in-place (repo root)
 PMS_MARKER_FILES = {"config.json", "CLAUDE.md"}
 PMS_MARKER_DIRS = {"_me", ".claude"}
 
@@ -172,12 +172,12 @@ def build_config(args) -> tuple:
         config = load_config(args.config)
         user_name = config["user"]["name"]
         user_role = config["user"].get("role", "")
-        raw = args.install_dir or DEFAULT_INSTALL_DIR
+        raw = args.install_dir or str(get_repo_root())
         install_path = Path(raw).expanduser().resolve()
     else:
         user_name = args.name
         user_role = args.role or ""
-        raw = args.install_dir or DEFAULT_INSTALL_DIR
+        raw = args.install_dir or str(get_repo_root())
         install_path = Path(raw).expanduser().resolve()
 
         if not user_name:
@@ -1037,16 +1037,6 @@ def _is_existing_pms_dir(path: Path) -> bool:
         return False
 
 
-def _is_repo_dir(path: Path) -> bool:
-    """Check if target path is inside the source code repository."""
-    repo_root = get_repo_root().resolve()
-    try:
-        path.resolve().relative_to(repo_root)
-        return True
-    except ValueError:
-        return False
-
-
 def validate_install_target(install_path: Path, force: bool = False):
     """Validate install target directory is safe to write to.
 
@@ -1065,14 +1055,10 @@ def validate_install_target(install_path: Path, force: bool = False):
         print(f"  Detected existing PMS installation, upgrading: {install_path}")
         return
 
-    if _is_repo_dir(install_path):
-        print(f"ERROR: Target directory is inside the PMS source code repository.", file=sys.stderr)
-        print(f"  Directory: {install_path}", file=sys.stderr)
-        print(f"  Repo root: {get_repo_root().resolve()}", file=sys.stderr)
-        print(f"", file=sys.stderr)
-        print(f"  Suggested fix:", file=sys.stderr)
-        print(f'    --install-dir "{DEFAULT_INSTALL_DIR}"', file=sys.stderr)
-        sys.exit(1)
+    # In-place install (repo root) is always allowed
+    repo_root = get_repo_root().resolve()
+    if install_path.resolve() == repo_root:
+        return
 
     # Check if directory has non-PMS content
     entries = list(install_path.iterdir())
@@ -1112,8 +1098,8 @@ def main():
     parser.add_argument("--role", default="", help="User role")
     parser.add_argument(
         "--install-dir",
-        help=f"Target directory where all PMS files will be created. "
-             f"Defaults to {DEFAULT_INSTALL_DIR}",
+        help="Target directory where all PMS files will be created. "
+             "Defaults to the repo root (in-place install).",
     )
     parser.add_argument("--config", help="Config file path")
     parser.add_argument(

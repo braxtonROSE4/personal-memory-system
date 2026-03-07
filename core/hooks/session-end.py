@@ -36,6 +36,32 @@ from lib.transcript import (
 from lib.messages import msg
 
 
+def transcript_path_to_cc_ref(transcript_path: str) -> str:
+    """Convert a transcript file path to cc:// reference format.
+
+    Example:
+        /Users/lisikai/.claude/projects/-Users-lisikai-Desktop-----/abc.jsonl
+        → cc://-Users-lisikai-Desktop-----/abc.jsonl
+
+    Returns empty string if path is empty or doesn't match expected pattern.
+    """
+    if not transcript_path:
+        return ""
+    try:
+        p = Path(transcript_path)
+        # Expected: .../.claude/projects/<project-dir-name>/<file>
+        parts = p.parts
+        # Find "projects" in the path
+        for i, part in enumerate(parts):
+            if part == "projects" and i + 2 < len(parts):
+                project_dir = parts[i + 1]
+                remaining = "/".join(parts[i + 2:])
+                return f"cc://{project_dir}/{remaining}"
+        return ""
+    except Exception:
+        return ""
+
+
 # Domain detection keywords (bilingual)
 DOMAIN_KEYWORDS_ZH = {
     "PRD": {"PRD": 3, "产品设计": 2, "功能设计": 2, "产品": 1},
@@ -207,7 +233,12 @@ def _build_summary_from_agent(
     """Build session summary from Agent-provided structured data."""
     domain = agent_summary.get("domain", msg("domain_general", lang))
 
-    parts = [
+    cc_ref = transcript_path_to_cc_ref(transcript_path)
+    parts = []
+    if cc_ref:
+        parts.extend(["---", f"transcript_ref: {cc_ref}", "---", ""])
+
+    parts.extend([
         msg("summary_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
         "",
         msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
@@ -215,7 +246,7 @@ def _build_summary_from_agent(
         msg("summary_reason", lang, reason=hook_input.get('reason', 'unknown')),
         msg("summary_domain", lang, domain=domain),
         "",
-    ]
+    ])
 
     # Task
     task = agent_summary.get("task", "")
@@ -271,7 +302,12 @@ def _build_summary_degraded(
     all_text = " ".join(user_requests)
     domain = detect_domain(all_text, lang)
 
-    parts = [
+    cc_ref = transcript_path_to_cc_ref(transcript_path)
+    parts = []
+    if cc_ref:
+        parts.extend(["---", f"transcript_ref: {cc_ref}", "---", ""])
+
+    parts.extend([
         msg("summary_degraded_title", lang, datetime=now.strftime('%Y-%m-%d %H:%M')),
         "",
         msg("summary_date", lang, date=now.strftime('%Y-%m-%d')),
@@ -281,7 +317,7 @@ def _build_summary_degraded(
         "",
         msg("summary_user_requests", lang),
         "",
-    ]
+    ])
 
     for i, req in enumerate(user_requests, 1):
         parts.append(f"{i}. {req}")

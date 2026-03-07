@@ -1,41 +1,167 @@
 # Personal Memory System
 
-Enable Claude Code cross-project persistent memory. After a one-time installation, there will be globally effective identity injection. Memories, experiences, and lessons learned from various projects can be accumulated in a shared file repository, and this content can be created, read, updated, and deleted (CRUD) in any session of any project.
+A cross-session memory system for Claude Code. Claude Code has no persistent memory — every conversation starts from zero. PMS changes that through 4 Hooks + 1 MCP search service + 1 indexer, giving Claude Code:
 
-## What It Is
+- **Identity continuity** — auto-loads your profile, writing style, and preferences every session
+- **Experience accumulation** — captures lessons learned from conversations, persists them across sessions
+- **Knowledge retrieval** — search both conversation history and structured knowledge via a unified interface
+- **Tiered traceability** — trace from summaries back to original conversation transcripts
 
-A personal knowledge management framework built on Claude Code, featuring:
+## Why Not Just Another Memory Framework?
 
-- **Three-layer context loading**: Layer 0 (auto-inject identity) → Layer 1 (domain knowledge) → Layer 2 (workflow context)
-- **Four Hook scripts**: Session start injection, format drift prevention, work state tracking, session summary archiving
-- **Memory search MCP**: Knowledge base retrieval powered by SQLite FTS5 + optional vector search
-- **User profile system**: `_me/` directory stores personal profile, writing style, preferences, and lessons learned
-- **11 domain workspaces**: Product, Growth, Competitors, Sales, Fundraising, Hiring, Finance, Operations, Customers, Catalog, Advertising — enabled based on your role
-- **LLM-powered bootstrap**: Automatically analyzes your Claude Code conversation history to enrich your profile with intelligent merge
-- **Automatic experience capture**: Hooks periodically trigger reviews, automatically capturing and persisting lessons learned during work
+Every Claude memory framework on GitHub does the same thing: store memories, search memories. Index conversation history, structured storage, vector search — everyone has it. But they all stop there. Nobody asks the next question: **remembered it, then what?**
 
-## Core Philosophy
+Most frameworks treat memory as passive — it sits there waiting to be searched. Even when found, it's just text stuffed into context. Whether the agent actually uses it is up to chance.
 
-1. **Gets smarter over time**: Through persistent memory and experience capture, the Agent's understanding of you grows with usage
-2. **User/system separation**: Framework code and personal data are strictly separated — upgrades never overwrite your data
-3. **Modular architecture**: Core framework + optional domain packages, enabled as needed
-4. **AI-First installation**: Installation docs are written for AI Agents — Claude Code can complete the installation autonomously
+PMS differs not in the bottom layer (indexing and search — everyone can do that), but in the top layer: **how to turn memory into actual agent behavior change.**
+
+- Lessons you've written don't just sit in a file — they're written into `CLAUDE.md` as behavioral instructions the agent **must** follow
+- Your preferences aren't passively retrieved — they're **auto-injected** every session start, so the agent knows who you are from the first message
+- What references to check and what SOPs to follow in a workflow aren't left to the agent's discretion — the system **force-loads** them
+
+## Architecture: Two Layers
+
+```
+┌─────────────────────────────────────────────────────┐
+│              Memory Consumption Layer                │
+│                                                     │
+│  Three-layer progressive loading                    │
+│  Experience → behavioral instruction pipeline       │
+│  Workflow-driven active memory consumption          │
+│                                                     │
+├─────────────────────────────────────────────────────┤
+│              Memory Infrastructure Layer            │
+│                                                     │
+│  Index Claude Code conversation history             │
+│  Structured storage + unified search                │
+│  Session summaries with transcript traceability     │
+│                                                     │
+└─────────────────────────────────────────────────────┘
+```
+
+### Bottom Layer: Memory Infrastructure
+
+The infrastructure layer doesn't reinvent the wheel. Claude Code already stores complete conversation transcripts at `~/.claude/projects/` (JSONL format with sessionId, timestamp, full messages). PMS indexes this existing data, combines it with its own structured memory (lessons, preferences, style), and provides unified search across both sources.
+
+**Indexer** — Scans and chunks both knowledge files and conversation history into SQLite:
+
+| Source | Path Format | Content |
+|--------|-------------|---------|
+| Knowledge base | `_me/lessons.md`, `Growth/strategy.md`, etc. | Structured knowledge |
+| Session summaries | `.claude/memory/sessions/*.md` | Distilled session highlights |
+| Conversation history | `cc://{projectDir}/{session}.jsonl` | Raw conversation transcripts |
+
+Indexing is incremental (mtime-based), only processing changed files.
+
+**Search engine** — Hybrid search with `score = 0.7 * vector_score + 0.3 * fts_score`:
+
+- FTS5 for English, CJK bigram + LIKE for Chinese
+- PMS structured memory weighted 1.2x over raw conversation history
+- Zero-result fallback: bigram miss → single-character search (0.5x weight)
+- Optional vector search via OpenAI embeddings (degrades gracefully to FTS-only)
+
+**MCP tools** — Three tools exposed via stdio:
+
+| Tool | Purpose | Example |
+|------|---------|---------|
+| `memory_search` | Fuzzy search across knowledge + history | `memory_search("product design lessons")` |
+| `memory_search_context` | Search within a specific file | `memory_search_context(source="cc://...", query="...")` |
+| `memory_get` | Read files or formatted conversations | `memory_get(path="cc://project/session.jsonl")` |
+
+**Tiered retrieval** — From summary to source in three steps:
+
+```
+User: "What did I work on yesterday?"
+    │
+    ▼ memory_search("yesterday")
+    │
+    ├── Hit: session summary .claude/memory/sessions/20260306-1430.md
+    │   with transcript_ref: cc://project/abc.jsonl
+    │
+    ▼ Need more detail?
+    │
+    ├── memory_search_context(source="cc://...", query="...")
+    │   → chunk-level results within that conversation
+    │
+    └── memory_get(path="cc://...", from=5, lines=10)
+        → formatted original conversation transcript
+```
+
+### Top Layer: Memory Consumption
+
+This is where PMS actually differs. The consumption layer has three mechanisms:
+
+**1. Three-layer progressive context loading**
+
+```
+Layer 0 (auto, every session)     Layer 1 (on task identification)     Layer 2 (on workflow entry)
+─────────────────────────────     ──────────────────────────────────   ────────────────────────────
+Profile, writing style,           Domain-specific CLAUDE.md            Project context,
+preferences, experience index     + content-index.md                   workflow SOPs,
+                                                                       reference materials
+```
+
+- **Layer 0**: SessionStart Hook injects identity (≤15,000 chars) — the agent knows you from message one
+- **Layer 1**: CLAUDE.md instructions force the agent to load domain knowledge after identifying your task
+- **Layer 2**: Workflow-specific context loaded when entering a defined workflow (e.g., writing a PRD)
+
+**2. Experience → behavioral instruction pipeline**
+
+Lessons don't just get stored — they get enforced:
+
+```
+Conversation produces insight
+    → on-stop Hook detects signal (6 pattern types: correction, insight, error, cognitive shift, method discovery, anti-pattern)
+    → session-end Hook extracts + deduplicates
+    → pending-learnings.json (staged)
+    → next session: user confirms
+    → written to lessons.md or domain CLAUDE.md as mandatory instructions
+    → agent must follow them in future sessions
+```
+
+**3. Workflow-driven active consumption**
+
+In defined workflows (e.g., writing a PRD), the system doesn't wait for the agent to "remember" — it force-loads relevant experience:
+
+- Before writing a PRD → load PRD experience rules + six-question pre-thinking framework
+- Before growth strategy → load growth domain knowledge + reference materials
+- Before processing new material → load target domain's content-index
+
+## Four Hooks
+
+PMS hooks into four moments of the Claude Code session lifecycle:
+
+```
+Session start          Every user message       After every AI reply      Session end
+    │                       │                        │                       │
+    ▼                       ▼                        ▼                       ▼
+session-start.py      user-prompt.py             on-stop.py           session-end.py
+(inject identity)     (prevent drift +           (capture learning     (generate summary +
+                       match experience)          signals)              extract lessons)
+```
+
+| Hook | Trigger | Key Functions |
+|------|---------|--------------|
+| **session-start** | Session begins | Load profile/style/preferences, scan for new files, inject pending learnings |
+| **user-prompt** | Every user message | Re-inject format rules (drift prevention), keyword-match relevant lessons |
+| **on-stop** | Every AI reply | Scan output for learning signals (6 types), track file changes, heartbeat review every 7 rounds |
+| **session-end** | Session ends | Generate structured summary with `transcript_ref`, extract pending learnings, trigger index sync |
 
 ## Quick Start
 
 ### Option 1: One-click automated install (recommended)
 
 ```bash
-git clone https://github.com/your-username/personal-memory-system.git
-cd personal-memory-system
+git clone https://github.com/citrolabs/local-personal-memory-system.git
+cd local-personal-memory-system
 python3 scripts/auto-install.py --name "Your Name"
 ```
 
-Automatically completes: environment detection → profile setup → template installation → Hook installation → domain setup → Memory Server build → bootstrap analysis → post-install tests.
+Runs: environment detection → profile setup → template installation → Hook installation → domain setup → Memory Server build → bootstrap analysis → post-install tests.
 
 ### Option 2: AI-assisted installation
 
-In Claude Code, say:
+In Claude Code:
 
 > "Please read INSTALL.md and help me install this system"
 
@@ -45,81 +171,83 @@ In Claude Code, say:
 python3 scripts/init-wizard.py
 ```
 
-### Option 4: Command-line installation (manual build)
+### Option 4: Command-line (manual build)
 
 ```bash
 python3 scripts/install.py --name "Your Name" --domains "Product,Growth"
-cd ~/.../memory-server && npm install && npm run build  # Manual build required
+cd <install-dir>/.claude/memory-server && npm install && npm run build
 ```
 
-## Post-Installation
-
-After installation, your personal memory system directory structure looks like this:
+## Post-Installation Structure
 
 ```
 your-memory-dir/
 ├── CLAUDE.md                      # Agent instructions (system file)
 ├── config.json                    # System configuration
-├── current-work.json              # Work state tracking
-├── .interview-seeds.json          # Profile setup answers (for bootstrap)
+├── _me/                           # Personal profile (user data — preserved on upgrade)
+│   ├── profile.md                 # Who you are (name, role, stage, projects)
+│   ├── writing-style.md           # How you write (tone, patterns, banned expressions)
+│   ├── preferences.md             # How you work (tools, communication style)
+│   ├── lessons.md                 # What you've learned (cross-project experience)
+│   ├── workflows.md               # How you operate (SOPs)
+│   └── response-format.md         # How you want responses formatted
 │
-├── _me/                           # Personal profile (user data)
-│   ├── profile.md                 # User profile (name, role, stage, projects)
-│   ├── writing-style.md           # Writing style and expression preferences
-│   ├── preferences.md             # Work, content, and tool preferences
-│   ├── lessons.md                 # Lessons learned library
-│   ├── workflows.md               # Workflow SOPs
-│   └── response-format.md         # Response format specifications
+├── Product/                       # Domain workspaces (optional, role-based)
+│   ├── PRD/
+│   │   ├── CLAUDE.md              # Domain-specific experience rules
+│   │   ├── content-index.md       # Reference material index
+│   │   └── Good_articles_products/
+│   └── projects/
+├── Growth/
+├── Competitors/
+├── [8 more domains...]
 │
-├── Product/                       # Product domain (optional)
-│   ├── PRD/                       # PRD writing standards
-│   └── projects/                  # Project workspace
-│
-├── Growth/                        # Growth domain (optional)
-│   └── projects/
-├── Competitors/                   # Competitive analysis (optional)
-│   └── projects/
-├── Sales/                         # Sales domain (optional)
-│   └── projects/
-├── Fundraising/                   # Fundraising domain (optional)
-│   └── projects/
-├── Hiring/                        # Hiring domain (optional)
-│   └── projects/
-├── Finance/                       # Finance domain (optional)
-│   └── projects/
-├── Operations/                    # Operations domain (optional)
-│   └── projects/
-├── Customers/                     # Customer success domain (optional)
-│   └── projects/
-├── Catalog/                       # Catalog/e-commerce domain (optional)
-│   └── projects/
-├── Advertising/                   # Advertising domain (optional)
-│   └── projects/
-│
-└── .claude/                       # System runtime
-    ├── hooks/                     # Hook scripts
-    ├── memory/                    # Memory storage
-    └── memory-server/             # MCP search service
+└── .claude/
+    ├── hooks/                     # 4 Hook scripts + shared libraries
+    ├── memory/
+    │   ├── sessions/              # Session summaries (last 30)
+    │   ├── index.sqlite           # FTS5 + optional vector index
+    │   └── pending-learnings.json # Staged experience awaiting confirmation
+    └── memory-server/             # MCP search service (TypeScript)
 ```
 
-Domains are installed based on your role — only the ones relevant to you are enabled.
+Domains installed based on your role — only what's relevant to you.
+
+## Database Schema
+
+```sql
+files(path, mtime_ms)                          -- File-level change tracking
+chunks(id, path, line_start, line_end, text)    -- Text chunks
+chunks_fts(text)                                -- FTS5 full-text index
+vec_chunks(chunk_id, embedding)                 -- Vector index (optional)
+session_refs(summary_path, transcript_ref)      -- Summary → transcript mapping
+```
+
+## Design Principles
+
+| Principle | Implementation |
+|-----------|---------------|
+| **Fail-open** | All Hooks wrapped in try-catch — errors never block conversations |
+| **Incremental** | Indexer uses mtime detection, only processes changed files |
+| **Layered loading** | Layer 0 auto-injects identity; Layer 1/2 load on demand — no token waste |
+| **Dual-path degradation** | Summaries: structured block preferred, regex fallback; Search: vector preferred, FTS5 fallback |
+| **Pointers, not copies** | Session summaries reference transcripts via `transcript_ref`, never duplicate full text |
+| **User/system separation** | `_me/` and `projects/` are user data — upgrades never overwrite them |
 
 ## System Requirements
 
 - Claude Code CLI
 - Python 3.8+
-- Node.js 18+ (required for memory-server)
-- Optional: OpenAI API Key (to enable vector search)
+- Node.js 18+ (for memory-server)
+- Optional: OpenAI API Key (enables vector search)
 
-## Installation Verification
-
-After installation, run the verification tool to confirm everything is working:
+## Verification
 
 ```bash
 python3 scripts/verify-installation.py /path/to/install-dir
 ```
 
-Supports `--fix` for automatic repair of common issues, `--json` for JSON output.
+Supports `--fix` for auto-repair and `--json` for machine-readable output.
 
 ## Testing
 
@@ -130,20 +258,17 @@ pytest tests/ -v
 # TypeScript tests
 cd core/memory-server && npm test
 
-# End-to-end tests
+# End-to-end
 bash tests/test_e2e.sh
 ```
-
-See [tests/README.md](tests/README.md) for details.
 
 ## Documentation
 
 - [INSTALL.md](INSTALL.md) — AI Agent installation guide
-- [VERIFY.md](VERIFY.md) — Installation verification checklist
-- [tests/README.md](tests/README.md) — Test documentation
-- [docs/architecture.md](docs/architecture.md) — Architecture overview
-- [docs/customization.md](docs/customization.md) — Customization guide
-- [docs/upgrade.md](docs/upgrade.md) — Upgrade guide
+- [VERIFY.md](VERIFY.md) — Post-install verification checklist
+- [docs/architecture.md](docs/architecture.md) — System internals
+- [docs/customization.md](docs/customization.md) — Extension guide
+- [docs/upgrade.md](docs/upgrade.md) — Upgrade procedures
 
 ## Inspiration
 
@@ -152,164 +277,3 @@ Inspired by [PAI](https://github.com/ykhli/PAI)'s productization practices (AI-F
 ## License
 
 [MIT](LICENSE)
-
----
-
-<details>
-<summary>中文版 / Chinese Version</summary>
-
-# Personal Memory System
-
-让 Claude Code 拥有持久记忆的个人知识管理系统。
-
-## 它是什么
-
-一套基于 Claude Code 的个人知识管理框架，包含：
-
-- **三层上下文加载**：Layer 0（自动注入身份）→ Layer 1（领域知识）→ Layer 2（工作流上下文）
-- **四个 Hook 脚本**：会话启动注入、格式防漂移、工作状态追踪、会话总结存档
-- **记忆搜索 MCP**：基于 SQLite FTS5 + 可选向量搜索的知识库检索
-- **用户档案系统**：`_me/` 目录存放个人档案、写作风格、偏好、经验教训
-- **11 个领域工作区**：产品、增长、竞品、销售、融资、招聘、财务、运营、客户、商品、广告 — 根据角色按需启用
-- **LLM 驱动的 Bootstrap**：自动分析 Claude Code 会话历史，通过智能合并丰富你的档案
-- **经验自动沉淀**：Hook 定期触发回顾，自动捕获并持久化工作中的经验教训
-
-## 核心理念
-
-1. **越用越懂你**：通过持久记忆和经验沉淀，Agent 对你的了解随使用时间增长
-2. **用户/系统分离**：框架代码和个人数据严格分离，升级不覆盖你的数据
-3. **模块化架构**：核心框架 + 可选领域包，按需启用
-4. **AI-First 安装**：安装文档为 AI Agent 编写，Claude Code 可自主完成安装
-
-## 快速开始
-
-### 方式 1：一键自动安装（推荐）
-
-```bash
-git clone https://github.com/your-username/personal-memory-system.git
-cd personal-memory-system
-python3 scripts/auto-install.py --name "你的名字"
-```
-
-自动完成：环境检测 → 档案设置 → 模板安装 → Hook 安装 → 领域配置 → Memory Server 构建 → Bootstrap 分析 → 安装后测试。
-
-### 方式 2：AI 辅助安装
-
-在 Claude Code 中说：
-
-> "请阅读 INSTALL.md 并帮我安装这个系统"
-
-### 方式 3：交互式向导
-
-```bash
-python3 scripts/init-wizard.py
-```
-
-### 方式 4：命令行安装（手动构建）
-
-```bash
-python3 scripts/install.py --name "你的名字" --domains "Product,Growth"
-cd ~/.../memory-server && npm install && npm run build  # 需手动构建
-```
-
-## 安装后
-
-安装完成后，你的个人记忆系统目录结构如下：
-
-```
-your-memory-dir/
-├── CLAUDE.md                      # Agent 指令（系统文件）
-├── config.json                    # 系统配置
-├── current-work.json              # 工作状态追踪
-├── .interview-seeds.json          # 档案设置答案（供 bootstrap 使用）
-│
-├── _me/                           # 个人档案（用户数据）
-│   ├── profile.md                 # 用户档案（姓名、角色、阶段、项目）
-│   ├── writing-style.md           # 写作风格和表达偏好
-│   ├── preferences.md             # 工作、内容和工具偏好
-│   ├── lessons.md                 # 经验教训库
-│   ├── workflows.md               # 工作流 SOP
-│   └── response-format.md         # 回复格式规范
-│
-├── Product/                       # 产品领域（可选）
-│   ├── PRD/                       # PRD 写作规范
-│   └── projects/                  # 项目工作区
-│
-├── Growth/                        # 增长领域（可选）
-│   └── projects/
-├── Competitors/                   # 竞品分析（可选）
-│   └── projects/
-├── Sales/                         # 销售领域（可选）
-│   └── projects/
-├── Fundraising/                   # 融资领域（可选）
-│   └── projects/
-├── Hiring/                        # 招聘领域（可选）
-│   └── projects/
-├── Finance/                       # 财务领域（可选）
-│   └── projects/
-├── Operations/                    # 运营领域（可选）
-│   └── projects/
-├── Customers/                     # 客户成功（可选）
-│   └── projects/
-├── Catalog/                       # 商品/电商（可选）
-│   └── projects/
-├── Advertising/                   # 广告领域（可选）
-│   └── projects/
-│
-└── .claude/                       # 系统运行时
-    ├── hooks/                     # Hook 脚本
-    ├── memory/                    # 记忆存储
-    └── memory-server/             # MCP 搜索服务
-```
-
-领域根据你的角色安装 — 只启用与你相关的领域。
-
-## 系统要求
-
-- Claude Code CLI
-- Python 3.8+
-- Node.js 18+（memory-server 需要）
-- 可选：OpenAI API Key（启用向量搜索）
-
-## 安装验证
-
-安装完成后，运行验证工具确认一切正常：
-
-```bash
-python3 scripts/verify-installation.py /path/to/install-dir
-```
-
-支持 `--fix` 自动修复常见问题，`--json` 输出 JSON 格式。
-
-## 测试
-
-```bash
-# Python 测试
-pytest tests/ -v
-
-# TypeScript 测试
-cd core/memory-server && npm test
-
-# 端到端测试
-bash tests/test_e2e.sh
-```
-
-详见 [tests/README.md](tests/README.md)。
-
-## 文档
-
-- [INSTALL.md](INSTALL.md) — AI Agent 安装向导
-- [VERIFY.md](VERIFY.md) — 安装验证清单
-- [tests/README.md](tests/README.md) — 测试文档
-- [docs/architecture.md](docs/architecture.md) — 架构说明
-- [docs/customization.md](docs/customization.md) — 自定义指南
-
-## 灵感来源
-
-参考了 [PAI](https://github.com/ykhli/PAI) 的产品化实践（AI-First 安装、用户/系统分离）。
-
-## License
-
-[MIT](LICENSE)
-
-</details>

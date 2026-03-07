@@ -12,7 +12,7 @@ import { existsSync } from "fs";
 import { join, dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import Database from "better-sqlite3";
-import { search, getFileContent, closeDb } from "./search.js";
+import { search, searchInFile, getFileContent, closeDb } from "./search.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = resolve(
@@ -77,11 +77,34 @@ server.tool(
         };
       }
 
+      // Look up transcript refs for session summaries
+      const sessionRefMap = new Map<string, string>();
+      try {
+        const refDb = new Database(DB_PATH, { readonly: true });
+        const getRef = refDb.prepare(
+          "SELECT transcript_ref FROM session_refs WHERE summary_path = ?"
+        );
+        for (const r of results) {
+          if (r.path.includes("sessions/") && r.sourceType === "pms") {
+            const row = getRef.get(r.path) as { transcript_ref: string } | undefined;
+            if (row) sessionRefMap.set(r.path, row.transcript_ref);
+          }
+        }
+        refDb.close();
+      } catch (_) {
+        // non-fatal: just skip transcript refs
+      }
+
       const formatted = results
-        .map(
-          (r, i) =>
-            `### ${i + 1}. ${r.path}:${r.lineStart}-${r.lineEnd} (score: ${r.score}, ${r.source})\n\n${r.text}`
-        )
+        .map((r, i) => {
+          const label = r.sourceType === "cc_history" ? "[💬对话历史]" : "[📚知识库]";
+          let header = `### ${i + 1}. ${label} ${r.path}:${r.lineStart}-${r.lineEnd} (score: ${r.score}, ${r.source})`;
+          const transcriptRef = sessionRefMap.get(r.path);
+          if (transcriptRef) {
+            header += `\n> 📋 来源会话: ${transcriptRef}\n> — 可用 memory_search_context(source="${transcriptRef}", query="...") 深入搜索`;
+          }
+          return `${header}\n\n${r.text}`;
+        })
         .join("\n\n---\n\n");
 
       return {
@@ -106,20 +129,92 @@ server.tool(
   }
 );
 
+// ── Tool: memory_search_context ─────────────────────────
+server.tool(
+  "memory_search_context",
+  "在指定文件内搜索相关内容。配合 memory_search 使用：memory_search 找到相关会话后，用本工具在该会话内深入搜索特定话题。",
+  {
+    source: z
+      .string()
+      .describe(
+        '文件路径或 cc:// 对话路径。如 cc://-Users-lisikai-Desktop-----/abc.jsonl'
+      ),
+    query: z.string().describe("搜索关键词"),
+    maxResults: z
+      .number()
+      .optional()
+      .default(5)
+      .describe("返回结果数量上限"),
+  },
+  async ({ source, query, maxResults }) => {
+    try {
+      if (!indexReady) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: "知识库索引正在后台构建，请稍后再试。",
+            },
+          ],
+        };
+      }
+
+      const results = searchInFile(source, query, maxResults);
+
+      if (results.length === 0) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `在 "${source}" 中未找到与 "${query}" 相关的内容。\n可能原因：\n1. 该文件尚未被索引\n2. 关键词不匹配，尝试换同义词\n3. 文件路径不正确`,
+            },
+          ],
+        };
+      }
+
+      const formatted = results
+        .map(
+          (r, i) =>
+            `### ${i + 1}. 行 ${r.lineStart}-${r.lineEnd} (score: ${r.score})\n\n${r.text}`
+        )
+        .join("\n\n---\n\n");
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `在 "${source}" 中找到 ${results.length} 条相关结果：\n\n${formatted}`,
+          },
+        ],
+      };
+    } catch (e) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `搜索出错: ${e instanceof Error ? e.message : String(e)}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+  }
+);
+
 // ── Tool: memory_get ──────────────────────────────────────
 server.tool(
   "memory_get",
-  "精确读取知识库文件的指定行范围。配合 memory_search 使用：先搜索定位，再精读上下文。path 必须是文件路径（如 _me/lessons.md），传入目录路径会返回文件列表。",
+  "精确读取知识库文件的指定行范围。配合 memory_search 使用：先搜索定位，再精读上下文。支持 cc:// 路径读取格式化后的对话历史记录（如 cc://-Users-lisikai-Desktop-----/sessionId.jsonl）。path 必须是文件路径（如 _me/lessons.md）或 cc:// 路径，传入目录路径会返回文件列表。",
   {
-    path: z.string().describe("文件相对路径（如 _me/lessons.md）"),
+    path: z.string().describe("文件相对路径（如 _me/lessons.md）或 cc:// 对话路径（如 cc://projectDir/session.jsonl）"),
     from: z
       .number()
       .optional()
-      .describe("起始行号（从 1 开始），不填则读取全文"),
+      .describe("起始行号（从 1 开始），不填则读取全文。cc:// 路径时为起始消息序号"),
     lines: z
       .number()
       .optional()
-      .describe("读取行数，不填则从 from 到文件末尾"),
+      .describe("读取行数，不填则从 from 到文件末尾。cc:// 路径时为消息条数"),
   },
   async ({ path, from, lines }) => {
     try {
@@ -149,7 +244,9 @@ server.tool(
         };
       }
 
-      const header = from
+      const header = path.startsWith("cc://")
+        ? `## 会话记录: ${path}`
+        : from
         ? `## ${path} (行 ${from}-${from + (lines || 0)})`
         : `## ${path}`;
 
