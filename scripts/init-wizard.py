@@ -24,6 +24,11 @@ STRINGS = {
         "wizard_title": "Personal Memory System — Initialization Wizard",
         "intro": "Answer a few simple questions to configure your personal memory system.\n",
         "ask_name": "What is your name?",
+        "ask_agent_name": (
+            "What would you like to name your assistant?\n"
+            "  This is how it will identify itself (e.g. Aria, Nova, Alex, or anything you like).\n"
+            "  Enter a name"
+        ),
         "ask_role": "What is your role?",
         "role_options": ["Product Manager", "Engineer", "Designer", "Operations/Marketing"],
         "ask_domains": "Which domain workspaces would you like to use?",
@@ -42,9 +47,32 @@ STRINGS = {
             "Technical & precise": "Precise, quantitative, logically rigorous",
             "Customize later": "TBD",
         },
+        "ask_agent_vibe": "How should your assistant communicate with you?",
+        "agent_vibe_options": [
+            "Sharp & direct — Bottom line first, no filler. Will push back when something's off.",
+            "Thorough & structured — Lays out the full picture. Clear headers, nothing left implied.",
+            "Warm & conversational — Smart friend energy. Casual but substantive.",
+            "Analytical & precise — Shows reasoning, explicit about uncertainty, quantifies where possible.",
+            "Collaborative — Thinks alongside you, raises questions, enjoys the back-and-forth.",
+        ],
+        "agent_vibe_default": "Sharp & direct — Bottom line first, no filler. Will push back when something's off.",
+        "agent_vibe_summaries": {
+            "Sharp & direct — Bottom line first, no filler. Will push back when something's off.":
+                "Sharp and direct. Bottom line first, no filler. Will push back when something's off.",
+            "Thorough & structured — Lays out the full picture. Clear headers, nothing left implied.":
+                "Thorough and structured. Lays out the full picture, clear headers, nothing left implied.",
+            "Warm & conversational — Smart friend energy. Casual but substantive.":
+                "Warm and conversational. Smart friend energy — casual but substantive.",
+            "Analytical & precise — Shows reasoning, explicit about uncertainty, quantifies where possible.":
+                "Analytical and precise. Shows reasoning, explicit about uncertainty, quantifies where possible.",
+            "Collaborative — Thinks alongside you, raises questions, enjoys the back-and-forth.":
+                "Collaborative. Thinks alongside you, raises questions, enjoys the back-and-forth.",
+        },
+        "confirm_agent_vibe": "  Assistant vibe: {}",
         "ask_install_dir": "Where should it be installed?",
         "confirm_title": "Confirm configuration:",
         "confirm_name": "  Name: {}",
+        "confirm_agent_name": "  Assistant name: {}",
         "confirm_role": "  Role: {}",
         "confirm_role_none": "not specified",
         "confirm_domains": "  Domains: {}",
@@ -67,6 +95,11 @@ STRINGS = {
         "wizard_title": "Personal Memory System — 初始化向导",
         "intro": "通过几个简单的问题来配置你的个人记忆系统。\n",
         "ask_name": "你的名字是什么？",
+        "ask_agent_name": (
+            "你想给你的助手起什么名字？\n"
+            "  助手会用这个名字来称呼自己（比如小忆、阿理、Nova，随便你）。\n"
+            "  输入一个名字"
+        ),
         "ask_role": "你的角色是什么？",
         "role_options": ["产品经理", "工程师", "设计师", "运营/市场"],
         "ask_domains": "你希望使用哪些领域工作区？",
@@ -85,9 +118,32 @@ STRINGS = {
             "技术精确": "精确、量化、逻辑严密",
             "后续自定义": "待补充",
         },
+        "ask_agent_vibe": "你希望助手用什么方式跟你沟通？",
+        "agent_vibe_options": [
+            "直给犀利 — 结论先行，没废话，不认同时会直接说",
+            "严谨周全 — 把全局讲清楚，有结构，不留模糊地带",
+            "温暖对话 — 像聪明朋友一样聊，随意但有料",
+            "精确分析 — 展示推理过程，对不确定性诚实，尽量量化",
+            "协作探索 — 一起想一起发散，享受来回讨论的过程",
+        ],
+        "agent_vibe_default": "直给犀利 — 结论先行，没废话，不认同时会直接说",
+        "agent_vibe_summaries": {
+            "直给犀利 — 结论先行，没废话，不认同时会直接说":
+                "直给犀利。结论先行，没有废话，不认同时会直接说出来。",
+            "严谨周全 — 把全局讲清楚，有结构，不留模糊地带":
+                "严谨周全。把全局讲清楚，结构清晰，不留模糊地带。",
+            "温暖对话 — 像聪明朋友一样聊，随意但有料":
+                "温暖对话。像聪明朋友一样聊天，随意但不散漫。",
+            "精确分析 — 展示推理过程，对不确定性诚实，尽量量化":
+                "精确分析。展示推理过程，对不确定性诚实，尽量量化。",
+            "协作探索 — 一起想一起发散，享受来回讨论的过程":
+                "协作探索。一起想、一起发散，享受来回讨论的过程。",
+        },
+        "confirm_agent_vibe": "  助手风格: {}",
         "ask_install_dir": "安装到哪个目录？",
         "confirm_title": "确认配置：",
         "confirm_name": "  名字: {}",
+        "confirm_agent_name": "  助手名字: {}",
         "confirm_role": "  角色: {}",
         "confirm_role_none": "未指定",
         "confirm_domains": "  领域: {}",
@@ -197,6 +253,7 @@ def run_wizard(install_dir=None):
 
     # Q1: Basic info
     name = ask_question(s["ask_name"], s)
+    agent_name = ask_question(s["ask_agent_name"], s)
     role = ask_question(
         s["ask_role"],
         s,
@@ -224,10 +281,18 @@ def run_wizard(install_dir=None):
         options=s["style_options"],
         default=s["style_default"]
     )
-
     style_summary = s["style_summaries"].get(style, "TBD")
 
-    # Q4: Install path
+    # Q4: Agent communication vibe
+    agent_vibe_choice = ask_question(
+        s["ask_agent_vibe"],
+        s,
+        options=s["agent_vibe_options"],
+        default=s["agent_vibe_default"]
+    )
+    agent_vibe = s["agent_vibe_summaries"].get(agent_vibe_choice, agent_vibe_choice)
+
+    # Q5: Install path
     if not install_dir:
         default_dir = os.path.expanduser("~/Documents/personal-memory")
         install_dir = ask_question(
@@ -240,6 +305,8 @@ def run_wizard(install_dir=None):
     print("\n" + "=" * 50)
     print(s["confirm_title"])
     print(s["confirm_name"].format(name))
+    print(s["confirm_agent_name"].format(agent_name))
+    print(s["confirm_agent_vibe"].format(agent_vibe_choice.split(" — ")[0]))
     print(s["confirm_role"].format(role or s["confirm_role_none"]))
     print(s["confirm_domains"].format(", ".join(enabled_domains) or s["confirm_domains_none"]))
     print(s["confirm_style"].format(style))
@@ -256,6 +323,8 @@ def run_wizard(install_dir=None):
         "version": "1.0.0",
         "user": {
             "name": name,
+            "agent_name": agent_name,
+            "agent_vibe": agent_vibe,
             "role": role,
             "language": lang
         },

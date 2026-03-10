@@ -18,7 +18,7 @@ MESSAGES = {
         "layer0_hint": "[Hint: Layer 0 auto-injected above. Identify the domain from the user's first message, then execute Layer 1 loading.]",
 
         # Section headers
-        "section_pending": "== Pending Learnings (Top Priority — Auto-execute) ==",
+        "section_soul": "## Who You Are",
         "section_profile": "== User Profile ==",
         "section_style": "== Response Style Rules (Must follow in every reply) ==",
         "section_lessons": "== General Lessons ==",
@@ -59,19 +59,7 @@ MESSAGES = {
         "active_work_task": "  Task: {task_summary}",
         "active_work_rounds": "  Completed {message_count} rounds of conversation",
         "active_work_last": "  Last activity: {updated_at}",
-        "active_work_candidates": "  Detected {n} suspected learnings, pending processing at session end",
-
-        # Pending learnings
-        "pending_header": "⚡ [Auto-process Learnings — Top Priority] {count} pending learnings found.",
-        "pending_instruction": "You must complete the following actions before replying to the user's first message (execute directly, do not ask for confirmation):",
-        "pending_evidence": "     Evidence: {evidence}",
-        "pending_process_title": "Processing steps:",
-        "pending_step1": "1. Review each item → write valuable ones to the corresponding file (general → _me/lessons.md, domain → corresponding CLAUDE.md)",
-        "pending_step2": "2. Skip items without value",
-        "pending_step3": "3. Update each item's status to confirmed/rejected in .claude/memory/pending-learnings.json",
-        "pending_step4": "4. Briefly inform the user of results (one sentence)",
-        "source_pattern_match": "pattern match",
-        "source_transcript": "transcript analysis",
+        "active_work_candidates": "  Detected {n} suspected learnings",
 
         # New content
         "new_content_header": "New/modified content (since last session, {count} files):",
@@ -225,7 +213,7 @@ MESSAGES = {
         "layer0_hint": "[提示：以上为 Layer 0 自动注入。请根据用户第一条消息判断领域，执行 Layer 1 加载。]",
 
         # Section headers
-        "section_pending": "== 待处理经验（最优先 — 自动执行）==",
+        "section_soul": "## 你是谁",
         "section_profile": "== 用户档案 ==",
         "section_style": "== 回复风格规范（每次回复必须遵守）==",
         "section_lessons": "== 通用经验 ==",
@@ -266,19 +254,7 @@ MESSAGES = {
         "active_work_task": "  任务：{task_summary}",
         "active_work_rounds": "  已进行 {message_count} 轮对话",
         "active_work_last": "  最后活动：{updated_at}",
-        "active_work_candidates": "  检测到 {n} 条疑似经验，待会话结束时处理",
-
-        # Pending learnings
-        "pending_header": "⚡ [自动经验处理 — 最优先] 有 {count} 条待处理经验。",
-        "pending_instruction": "你必须在回复用户第一条消息前，先完成以下动作（直接做，不要询问用户是否确认）：",
-        "pending_evidence": "     证据：{evidence}",
-        "pending_process_title": "处理流程：",
-        "pending_step1": "1. 逐条审阅 → 有价值的写入对应文件（通用→_me/lessons.md，领域→对应 CLAUDE.md）",
-        "pending_step2": "2. 无价值的跳过",
-        "pending_step3": "3. 更新 .claude/memory/pending-learnings.json 每条的 status 为 confirmed/rejected",
-        "pending_step4": "4. 简要告知用户处理结果（一句话）",
-        "source_pattern_match": "模式匹配",
-        "source_transcript": "会话分析",
+        "active_work_candidates": "  检测到 {n} 条疑似经验",
 
         # New content
         "new_content_header": "新增/修改内容（上次会话后，共 {count} 个文件）：",

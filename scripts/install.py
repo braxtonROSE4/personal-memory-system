@@ -409,6 +409,8 @@ def main():
     replacements = {
         "USER_NAME": user_name,
         "USER_ROLE": user_role,
+        "AGENT_NAME": config.get("user", {}).get("agent_name", "Assistant"),
+        "AGENT_VIBE": config.get("user", {}).get("agent_vibe", "Sharp and direct. Bottom line first, no filler. Will push back when something's off."),
         "COMPANY_PRODUCT": "",
         "CURRENT_STAGE": "",
         "RESPONSIBILITIES": "- TBD",

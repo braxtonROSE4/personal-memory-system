@@ -9,9 +9,8 @@ Functions:
 3. Load user profile, writing style summary, lesson summary
 4. Load each domain's content-index.md key summaries
 5. Inject active work continuation (from abnormal exit)
-6. Inject pending learnings (pending-learnings.json)
-7. Assemble Layer 0 systemMessage output
-8. Update state.json scan timestamp
+6. Assemble Layer 0 systemMessage output
+7. Update state.json scan timestamp
 """
 import sys
 import os
@@ -22,7 +21,7 @@ from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lib.hook_utils import (
-    PROJECT_DIR, ME_DIR, SESSIONS_DIR, CURRENT_WORK_FILE, PENDING_LEARNINGS_FILE,
+    PROJECT_DIR, ME_DIR, SESSIONS_DIR, CURRENT_WORK_FILE,
     INDEX_SYNC_LOG,
     read_stdin, output_result, fail_open,
     load_json, save_json, load_state, save_state, read_text,
@@ -143,6 +142,16 @@ def load_preferences(project_dir: Path, lang: str = "en") -> str:
 
     sep = "; " if lang == "en" else "；"
     return sep.join(prefs[:5]) if prefs else msg("preferences_not_filled", lang)
+
+
+def load_soul(project_dir: Path) -> str:
+    """Load soul.md — AI identity layer (injected at top of Layer 0)."""
+    soul_file = project_dir / "_me" / "soul.md"
+    content = read_text(soul_file)
+    if not content:
+        return ""
+    lines = [l for l in content.split("\n") if not l.startswith("# ")]
+    return "\n".join(lines).strip()
 
 
 def load_profile(project_dir: Path, lang: str = "en") -> str:
@@ -425,64 +434,6 @@ def load_active_work(lang: str = "en") -> str:
     return "\n".join(parts)
 
 
-def load_pending_learnings(lang: str = "en") -> str:
-    """Load pending learnings for auto-processing (expire after 7 days)."""
-    data = load_json(PENDING_LEARNINGS_FILE, [])
-    if not data:
-        return ""
-
-    now = datetime.now()
-    modified = False
-    pending = []
-
-    for item in data:
-        if item.get("status") != "pending":
-            continue
-
-        extracted_at = item.get("extracted_at", "")
-        if extracted_at:
-            try:
-                extracted_dt = datetime.fromisoformat(extracted_at)
-                if (now - extracted_dt).days > 7:
-                    item["status"] = "expired"
-                    modified = True
-                    continue
-            except ValueError:
-                pass
-
-        pending.append(item)
-
-    if modified:
-        save_json(PENDING_LEARNINGS_FILE, data)
-
-    if not pending:
-        return ""
-
-    parts = [
-        msg("pending_header", lang, count=len(pending)),
-        msg("pending_instruction", lang),
-        "",
-    ]
-    for i, item in enumerate(pending, 1):
-        domain = item.get("domain", msg("domain_general", lang))
-        lesson = item.get("lesson", "—")
-        confidence = item.get("confidence", "medium")
-        source_type = item.get("source_type", "pattern_match")
-        source_label = msg("source_pattern_match", lang) if source_type == "pattern_match" else msg("source_transcript", lang)
-        parts.append(f"  {i}. [{domain}][{confidence}][{source_label}] {lesson}")
-        evidence = item.get("evidence", "")
-        if evidence:
-            parts.append(msg("pending_evidence", lang, evidence=evidence[:120]))
-    parts.append("")
-    parts.append(msg("pending_process_title", lang))
-    parts.append(msg("pending_step1", lang))
-    parts.append(msg("pending_step2", lang))
-    parts.append(msg("pending_step3", lang))
-    parts.append(msg("pending_step4", lang))
-
-    return "\n".join(parts)
-
-
 def load_last_session_context(lang: str = "en") -> str:
     """Extract key decisions and TODOs from the most recent session summary."""
     if not SESSIONS_DIR.exists():
@@ -650,21 +601,21 @@ def format_system_message(
     domain_summaries: dict,
     new_files: list,
     active_work: str = "",
-    pending_learnings: str = "",
     last_session: str = "",
     index_sync_warning: str = "",
     closing_gaps_warning: str = "",
     profile_freshness: str = "",
     unindexed_articles: str = "",
+    soul: str = "",
     lang: str = "en",
 ) -> str:
     """Assemble Layer 0 systemMessage."""
     parts = [msg("layer0_marker", lang), ""]
 
-    # Pending learnings (top priority)
-    if pending_learnings:
-        parts.append(msg("section_pending", lang))
-        parts.append(pending_learnings)
+    # Soul / identity layer (top of everything)
+    if soul:
+        parts.append(msg("section_soul", lang))
+        parts.append(soul)
         parts.append("")
 
     # User profile
@@ -788,6 +739,7 @@ def main():
         style_rules = load_style_rules(project_dir, lang)
         lessons = load_lessons_summary(project_dir, lang)
         preferences = load_preferences(project_dir, lang)
+        soul = load_soul(project_dir)
 
         # 4. Domain content-index summaries
         domain_summaries = load_domain_summaries(project_dir, lang)
@@ -795,32 +747,30 @@ def main():
         # 5. Active work continuation
         active_work = load_active_work(lang)
 
-        # 6. Pending learnings
-        pending_learnings = load_pending_learnings(lang)
-
-        # 7. Last session context
+        # 6. Last session context
         last_session = load_last_session_context(lang)
 
-        # 8. System health check
+        # 7. System health check
         index_sync_warning = check_index_sync_health(lang)
         closing_gaps_warning = load_closing_gaps_warning(state, lang)
 
-        # 8.5. Bootstrap completion check
+        # 7.5. Bootstrap completion check
         bootstrap_notification = check_bootstrap_complete(project_dir, lang)
 
-        # 8.6. Profile freshness check
+        # 7.6. Profile freshness check
         profile_freshness = check_profile_freshness(project_dir, lang)
 
-        # 8.7. Unindexed articles check
+        # 7.7. Unindexed articles check
         unindexed_articles = check_unindexed_articles(project_dir, lang)
 
-        # 9. Assemble + truncate
+        # 8. Assemble + truncate
         message = format_system_message(
             profile, style_rules, lessons, preferences,
-            domain_summaries, new_files, active_work, pending_learnings,
+            domain_summaries, new_files, active_work,
             last_session, index_sync_warning, closing_gaps_warning,
             profile_freshness=profile_freshness,
             unindexed_articles=unindexed_articles,
+            soul=soul,
             lang=lang,
         )
 
