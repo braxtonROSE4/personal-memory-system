@@ -1,0 +1,84 @@
+{{#LANGUAGE_ZH}}
+# projects/ — 项目工作区
+
+每个产品/项目独立一个目录，包含该项目的产品上下文和 PRD 文件。
+
+## 目录规范
+
+```
+projects/
+├── _example/                  ← 示例目录（可删除）
+│   └── product-context.md     ← product-context 模板，复制后填写
+│
+├── [你的第一个项目]/
+│   ├── product-context.md     ← 产品上下文（Layer 2 加载）
+│   └── PRDs/
+│       └── *.md               ← 该项目的 PRD 文件
+│
+└── [你的第二个项目]/
+    ├── product-context.md
+    └── PRDs/
+```
+
+## 新建项目步骤
+
+1. 复制 `_example/` 目录，重命名为你的项目名（如 `ego/`、`nova/`）
+2. 编辑 `product-context.md`，填写产品定义、架构、功能地图等
+3. 在 `product-context.md` 开头的 `keywords:` 行填写项目关键词（用于自动识别项目）
+4. 创建 `PRDs/` 子目录，存放该项目的 PRD 文件
+
+## product-context.md 的作用
+
+- **Layer 2 强制加载**：写 PRD 前，Claude 识别到项目后会强制读取此文件
+- **一句话定义检验**（参考 G11）：加载后 Claude 会用自己的话复述产品定义，确认理解无偏差再产出
+- **被索引**：内容会被 memory_search 索引，可通过搜索产品关键词快速定位
+
+## keywords 填写建议
+
+- 包含产品名（精确匹配）
+- 包含核心功能名（如 `Collections`、`Deep Research`）
+- 包含架构关键词（如 `OpenClaw`、`HomeBar`）
+- 不需要太多，10-15 个关键词足够
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# projects/ — Project Workspace
+
+Each product/project has its own directory containing the project's product context and PRD files.
+
+## Directory structure
+
+```
+projects/
+├── _example/                  ← Example directory (can be deleted)
+│   └── product-context.md     ← product-context template, copy and fill in
+│
+├── [your-first-project]/
+│   ├── product-context.md     ← Product context (Layer 2 loading)
+│   └── PRDs/
+│       └── *.md               ← PRD files for this project
+│
+└── [your-second-project]/
+    ├── product-context.md
+    └── PRDs/
+```
+
+## Steps to create a new project
+
+1. Copy the `_example/` directory and rename it to your project name (e.g., `ego/`, `nova/`)
+2. Edit `product-context.md`, filling in product definition, architecture, feature map, etc.
+3. Fill in the `keywords:` line at the top of `product-context.md` (used for automatic project identification)
+4. Create a `PRDs/` subdirectory to store this project's PRD files
+
+## What product-context.md does
+
+- **Layer 2 forced loading**: Before writing a PRD, Claude will forcibly read this file after identifying the project
+- **One-line definition check** (see G11): After loading, Claude restates the product definition in its own words to confirm understanding before producing output
+- **Indexed**: Content is indexed by memory_search, enabling quick location via product keyword search
+
+## Keywords recommendations
+
+- Include the product name (exact match)
+- Include core feature names (e.g., `Collections`, `Deep Research`)
+- Include architecture keywords (e.g., `OpenClaw`, `HomeBar`)
+- Don't need too many — 10-15 keywords is enough
+{{/LANGUAGE_EN}}

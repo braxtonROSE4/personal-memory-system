@@ -196,10 +196,11 @@ your-memory-dir/
 │   ├── PRD/
 │   │   ├── CLAUDE.md              # Domain-specific experience rules
 │   │   ├── content-index.md       # Reference material index
-│   │   └── Good_articles_products/
 │   └── projects/
 ├── Growth/
+│   └── projects/
 ├── Competitors/
+│   └── projects/
 ├── [8 more domains...]
 │
 └── .claude/
@@ -269,10 +270,6 @@ bash tests/test_e2e.sh
 - [docs/architecture.md](docs/architecture.md) — System internals
 - [docs/customization.md](docs/customization.md) — Extension guide
 - [docs/upgrade.md](docs/upgrade.md) — Upgrade procedures
-
-## Inspiration
-
-Inspired by [PAI](https://github.com/ykhli/PAI)'s productization practices (AI-First installation, user/system separation).
 
 ## License
 

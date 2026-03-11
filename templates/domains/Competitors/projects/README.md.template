@@ -1,0 +1,64 @@
+{{#LANGUAGE_ZH}}
+# projects/ — 项目工作区
+
+每个计划/项目独立一个目录，包含该项目的上下文文件和相关文档。
+
+## 目录规范
+
+```
+projects/
+├── _example/                   ← 示例目录（可删除）
+│   └── project-context.md      ← 项目上下文模板，复制后填写
+│
+├── [你的第一个项目]/
+│   ├── project-context.md      ← 项目上下文（Layer 2 加载）
+│   └── docs/                   ← 该项目的相关文档（可选）
+│
+└── [你的第二个项目]/
+    └── project-context.md
+```
+
+## 新建项目步骤
+
+1. 复制 `_example/` 目录，重命名为你的项目名
+2. 编辑 `project-context.md`，填写项目目标、背景、关键决策等
+3. 在 `project-context.md` 开头的 `keywords:` 行填写项目关键词（用于自动识别）
+
+## project-context.md 的作用
+
+- **Layer 2 加载**：Claude 识别到项目后会读取此文件，确保在正确的上下文中工作
+- **被索引**：文件内容会被 memory_search 索引，搜索相关关键词时可以直接定位
+- **避免重复讨论**：关键决策和假设记录在这里，不需要每次对话都重新说明背景
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# projects/ — Project Workspace
+
+Each plan/project has its own directory containing the project context file and related documents.
+
+## Directory structure
+
+```
+projects/
+├── _example/                   ← Example directory (can be deleted)
+│   └── project-context.md      ← Project context template, copy and fill in
+│
+├── [your-first-project]/
+│   ├── project-context.md      ← Project context (Layer 2 loading)
+│   └── docs/                   ← Related documents for this project (optional)
+│
+└── [your-second-project]/
+    └── project-context.md
+```
+
+## Steps to create a new project
+
+1. Copy the `_example/` directory and rename it to your project name
+2. Edit `project-context.md`, filling in project goals, background, key decisions, etc.
+3. Fill in the `keywords:` line at the top of `project-context.md` (used for automatic project identification)
+
+## What project-context.md does
+
+- **Layer 2 loading**: Claude will read this file after identifying the project, ensuring work happens in the right context
+- **Indexed**: File content is indexed by memory_search, enabling direct location when searching related keywords
+- **Avoid re-explaining**: Key decisions and assumptions are recorded here, so you don't need to re-explain context every conversation
+{{/LANGUAGE_EN}}

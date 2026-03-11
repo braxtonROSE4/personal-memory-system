@@ -1,0 +1,244 @@
+{{#LANGUAGE_ZH}}
+# [产品名] 产品上下文
+
+> 此文件为 Claude 提供产品全局信息，写 PRD 或做产品设计任务时必读（Layer 2 加载）。
+> 最后更新：{{INSTALL_DATE}}
+
+<!-- 项目识别关键词（用于自动匹配项目，空格分隔） -->
+keywords: [产品名], [核心功能关键词1], [核心功能关键词2], [技术架构关键词]
+
+---
+
+## 产品定义
+
+- **产品名**：[产品名称]
+- **定位**：[一句话定位，如：面向 XX 用户的 XX 工具]
+- **目标市场**：[核心市场/地区]
+
+### 一句话定义
+
+[产品名] = [用一句话说清楚产品是什么、解决什么问题、交付形态是什么]
+
+> 示例：ego = 拥有 OpenClaw 架构（独立沙盒 + 云本地混合）和增强记忆框架的 Claude Code，但以浏览器为当前的主要交付界面。
+
+### 核心价值
+
+[说清楚产品解决了什么核心痛点，为什么用户需要它，不做的话有什么后果]
+
+---
+
+## 产品架构
+
+### 能力层级（可选，适合 Agent/平台型产品）
+
+| 层级 | 名称 | 内容 | 说明 |
+|------|------|------|------|
+| L1 | 底层能力 | [核心技术/能力] | [为什么这是根基] |
+| L2 | 能力扩展 | [扩展能力列表] | [怎么扩展底层能力] |
+| L3 | 执行环境 | [运行环境] | [环境设计的意义] |
+| L4 | 差异化 | [核心差异化能力] | [为什么这是护城河] |
+| L5 | 交付界面 | [用户看到的产品形态] | [交付形态的选择逻辑] |
+
+### 产品形态
+
+[描述用户实际看到和使用的产品是什么样的。可以是单一形态，也可以是多形态切换]
+
+---
+
+## 用户
+
+### 目标用户
+
+| 用户类型 | 特征 | 核心诉求 | 使用频率 |
+|---------|------|---------|---------|
+| [主要用户] | [描述] | [他们想用产品解决什么] | [日/周/月] |
+| [次要用户] | [描述] | [他们想用产品解决什么] | [日/周/月] |
+
+### 使用场景
+
+[描述 2-3 个最典型、最高频的使用场景。场景越具体越好]
+
+---
+
+## 功能地图
+
+### 核心功能
+
+| 功能 | 优先级 | PRD 状态 | 说明 |
+|------|--------|---------|------|
+| [功能 A] | P0 | ✅ 已通过评审 | [一句话说明] |
+| [功能 B] | P1 | 📝 撰写中 | [一句话说明] |
+| [功能 C] | P1 | ⏳ 待写 | [一句话说明] |
+| [功能 D] | P2 | ⏳ 待写 | [一句话说明] |
+
+### PRD 依赖关系（可选）
+
+```
+[主功能 PRD]
+├── [子功能 A]（子 PRD）
+├── [子功能 B]（子 PRD）
+└── [关联功能]（参考）
+```
+
+---
+
+## 当前阶段与进度
+
+| 版本 | 状态 | 核心功能 | 备注 |
+|------|------|---------|------|
+| V1 | [开发中/已上线/规划中] | [核心功能描述] | [备注] |
+
+### 已完成
+
+- [里程碑 1]
+- [里程碑 2]
+
+### 进行中
+
+- [当前在做的事]
+
+### 待规划
+
+- [已提到但未排期的功能]
+
+---
+
+## 设计约束与边界
+
+[写清楚产品"不做什么"以及原因。这对写 PRD 时的边界判断很重要]
+
+- **不做**：[描述] — 原因：[为什么]
+- **暂缓**：[描述] — 原因：[等什么条件成熟再做]
+
+---
+
+## 竞品与市场（可选）
+
+[如果做过竞品分析，在这里写核心结论。不需要完整复现分析过程，只写对产品决策有影响的结论]
+
+| 维度 | 我们的做法 | 主要竞品的做法 | 差异化逻辑 |
+|------|-----------|-------------|----------|
+| [关键维度] | [我们怎么做] | [竞品怎么做] | [为什么我们这样选择] |
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# [Product Name] Product Context
+
+> This file provides Claude with global product information. Must read before writing PRDs or working on product design tasks (Layer 2 loading).
+> Last updated: {{INSTALL_DATE}}
+
+<!-- Project identification keywords (for auto-matching, space-separated) -->
+keywords: [product-name], [core-feature-keyword-1], [core-feature-keyword-2], [tech-architecture-keyword]
+
+---
+
+## Product Definition
+
+- **Product name**: [Product name]
+- **Positioning**: [One-line positioning, e.g.: A XX tool for XX users]
+- **Target market**: [Core market/region]
+
+### One-line definition
+
+[Product name] = [Describe what the product is, what problem it solves, and how it's delivered in one sentence]
+
+> Example: ego = Claude Code with OpenClaw architecture (isolated sandbox + cloud-local hybrid) and enhanced memory framework, currently delivered through a browser as the primary interface.
+
+### Core value
+
+[Explain the core pain point the product solves, why users need it, and what happens if they don't have it]
+
+---
+
+## Product Architecture
+
+### Capability layers (optional, suitable for Agent/platform products)
+
+| Layer | Name | Content | Notes |
+|-------|------|---------|-------|
+| L1 | Core capabilities | [Core technology/capabilities] | [Why this is the foundation] |
+| L2 | Capability extensions | [Extension capabilities] | [How to extend core capabilities] |
+| L3 | Execution environment | [Runtime environment] | [Significance of environment design] |
+| L4 | Differentiation | [Core differentiating capabilities] | [Why this is a moat] |
+| L5 | Delivery interface | [Product form users see] | [Logic behind delivery form choice] |
+
+### Product form
+
+[Describe what the product actually looks like to users. Can be single-form or multi-form]
+
+---
+
+## Users
+
+### Target users
+
+| User type | Characteristics | Core needs | Usage frequency |
+|-----------|----------------|------------|----------------|
+| [Primary user] | [Description] | [What they want to solve] | [Daily/Weekly/Monthly] |
+| [Secondary user] | [Description] | [What they want to solve] | [Daily/Weekly/Monthly] |
+
+### Use cases
+
+[Describe 2-3 most typical, high-frequency use cases. The more specific, the better]
+
+---
+
+## Feature map
+
+### Core features
+
+| Feature | Priority | PRD status | Notes |
+|---------|----------|-----------|-------|
+| [Feature A] | P0 | ✅ Approved | [One-line description] |
+| [Feature B] | P1 | 📝 In progress | [One-line description] |
+| [Feature C] | P1 | ⏳ Pending | [One-line description] |
+| [Feature D] | P2 | ⏳ Pending | [One-line description] |
+
+### PRD dependency map (optional)
+
+```
+[Main feature PRD]
+├── [Sub-feature A] (sub-PRD)
+├── [Sub-feature B] (sub-PRD)
+└── [Related feature] (reference)
+```
+
+---
+
+## Current stage & progress
+
+| Version | Status | Core features | Notes |
+|---------|--------|--------------|-------|
+| V1 | [In development/Live/Planned] | [Core feature description] | [Notes] |
+
+### Completed
+
+- [Milestone 1]
+- [Milestone 2]
+
+### In progress
+
+- [Current work]
+
+### To be planned
+
+- [Features mentioned but not yet scheduled]
+
+---
+
+## Design constraints & boundaries
+
+[Clearly state what the product "won't do" and why. This is important for boundary judgments when writing PRDs]
+
+- **Won't do**: [Description] — Reason: [Why]
+- **Deferred**: [Description] — Reason: [What conditions need to be met first]
+
+---
+
+## Competitive landscape (optional)
+
+[If competitive analysis has been done, write key conclusions here. No need to reproduce the full analysis — just the conclusions that influence product decisions]
+
+| Dimension | Our approach | Main competitor's approach | Differentiation logic |
+|-----------|-------------|--------------------------|----------------------|
+| [Key dimension] | [How we do it] | [How competitors do it] | [Why we made this choice] |
+{{/LANGUAGE_EN}}

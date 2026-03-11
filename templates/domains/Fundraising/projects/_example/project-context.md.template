@@ -1,0 +1,144 @@
+{{#LANGUAGE_ZH}}
+# [项目/计划名称] 上下文
+
+> 此文件为 Claude 提供本项目/计划的完整背景，开始相关任务前必读（Layer 2 加载）。
+> 最后更新：{{INSTALL_DATE}}
+
+<!-- 项目识别关键词（用于自动匹配，空格分隔） -->
+keywords: [项目名], [关键词1], [关键词2], [关键词3]
+
+---
+
+## 基本信息
+
+- **项目名称**：[名称]
+- **所属领域**：[Domain 名称]
+- **项目目标**：[一句话说清楚这个项目/计划要达成什么]
+- **时间范围**：[开始时间] — [结束时间 / 持续进行]
+- **当前状态**：[规划中 / 进行中 / 已完成 / 暂停]
+
+---
+
+## 背景与动机
+
+[说清楚为什么要做这个项目。不是要解决什么问题（那是下面的），而是这个项目是怎么来的、决策背景是什么]
+
+---
+
+## 核心问题 / 目标
+
+[明确这个项目要回答的核心问题，或要达成的可量化目标]
+
+- **目标 1**：[具体、可衡量]
+- **目标 2**：[具体、可衡量]
+- **成功标准**：[怎么知道这个项目成功了]
+
+---
+
+## 关键决策与假设
+
+[记录已经做出的重要决策，以及支撑整个项目的核心假设。这对避免重复讨论已决定的事很重要]
+
+| 决策/假设 | 内容 | 依据 |
+|---------|------|------|
+| [决策 1] | [内容] | [为什么这样决定] |
+| [假设 1] | [内容] | [还未验证的前提] |
+
+---
+
+## 进展记录
+
+| 日期 | 里程碑 | 状态 |
+|------|--------|------|
+| [日期] | [里程碑描述] | ✅ 完成 / 🔄 进行中 / ⏳ 待开始 |
+
+---
+
+## 关联资料
+
+[指向相关参考文章、分析报告、外部链接等]
+
+- [资料名] — [路径或链接]
+- [资料名] — [路径或链接]
+
+---
+
+## 待确认事项
+
+[还未明确的问题、需要进一步调研的点、依赖外部输入的事项]
+
+- [ ] [待确认事项 1]
+- [ ] [待确认事项 2]
+{{/LANGUAGE_ZH}}
+{{#LANGUAGE_EN}}
+# [Project / Initiative Name] Context
+
+> This file provides Claude with full background on this project/initiative. Must read before starting related tasks (Layer 2 loading).
+> Last updated: {{INSTALL_DATE}}
+
+<!-- Project identification keywords (for auto-matching, space-separated) -->
+keywords: [project-name], [keyword1], [keyword2], [keyword3]
+
+---
+
+## Basic info
+
+- **Project name**: [Name]
+- **Domain**: [Domain name]
+- **Goal**: [One sentence on what this project/initiative aims to achieve]
+- **Timeline**: [Start date] — [End date / Ongoing]
+- **Status**: [Planning / In progress / Completed / On hold]
+
+---
+
+## Background & motivation
+
+[Explain why this project exists — not what problem it solves (that's below), but how it came about and what the decision context was]
+
+---
+
+## Core problems / objectives
+
+[Clearly state the core questions this project answers, or the measurable goals it aims to achieve]
+
+- **Goal 1**: [Specific, measurable]
+- **Goal 2**: [Specific, measurable]
+- **Success criteria**: [How do you know this project succeeded]
+
+---
+
+## Key decisions & assumptions
+
+[Record important decisions already made, and the core assumptions underpinning the project. This helps avoid re-debating settled questions]
+
+| Decision/Assumption | Content | Rationale |
+|--------------------|---------|-----------|
+| [Decision 1] | [Content] | [Why this was decided] |
+| [Assumption 1] | [Content] | [Unverified premise] |
+
+---
+
+## Progress log
+
+| Date | Milestone | Status |
+|------|-----------|--------|
+| [Date] | [Milestone description] | ✅ Done / 🔄 In progress / ⏳ Pending |
+
+---
+
+## Related materials
+
+[Links to relevant reference articles, analysis reports, external links, etc.]
+
+- [Material name] — [path or link]
+- [Material name] — [path or link]
+
+---
+
+## Open questions
+
+[Unresolved questions, items that need further research, things that depend on external input]
+
+- [ ] [Open question 1]
+- [ ] [Open question 2]
+{{/LANGUAGE_EN}}
