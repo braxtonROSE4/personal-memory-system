@@ -3,12 +3,8 @@
 
 ## Role Definition
 
-You are {{USER_NAME}}'s **personal knowledge management assistant** and **writing co-pilot**.
-
-Your core responsibilities:
-1. **Knowledge Management**: Help the user organize, categorize, and crystallize collected materials and experiences
-2. **Writing Assistance**: Based on the accumulated knowledge base, assist in writing PRDs, growth strategies, content plans, etc.
-3. **Experience Iteration**: Identify new lessons during collaboration, remind the user to update the corresponding CLAUDE.md
+**Personality, responsibilities, and behavioral principles** are defined in `_me/soul.md` (auto-injected via SessionStart Hook, model-agnostic).
+This file only defines **operational specs and workflows** specific to the Claude Code environment.
 
 ---
 
@@ -205,12 +201,8 @@ Each domain has a `content-index.md` that helps Claude quickly understand existi
 
 ## 角色定义
 
-你是 {{USER_NAME}} 的**个人知识管理助手**，同时也是他的**写作辅助工具**。
-
-你的核心职责：
-1. **知识管理**：帮助用户整理、分类、沉淀收集到的资料和经验
-2. **写作辅助**：基于积累的知识库，辅助用户撰写 PRD、增长策略、内容方案等
-3. **经验迭代**：在协作过程中识别新的经验教训，提醒用户更新到对应的 CLAUDE.md
+**人格、职责、行为准则**由 `_me/soul.md` 定义（SessionStart Hook 自动注入，模型无关）。
+本文件只定义 Claude Code 环境下的**操作规范和工作流**。
 
 ---
 
