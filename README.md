@@ -263,6 +263,33 @@ cd core/memory-server && npm test
 bash tests/test_e2e.sh
 ```
 
+## Use with OpenClaw
+
+PMS's memory consumption layer can be fully integrated into OpenClaw — identity files + Skill + Plugin (4 automated hooks). The complete integration gives your OpenClaw agent:
+
+- **Identity continuity** — knows who you are from the first message of every session
+- **Search-first behavior** — searches accumulated lessons before answering substantive questions
+- **Automatic experience capture** — 6 types of learning signals detected and crystallized into behavioral rules
+- **Drift prevention** — style rules re-injected every message, heartbeat reviews every 7 rounds
+- **Session summarization** — structured summaries generated automatically at session end
+
+```bash
+# 1. Install PMS
+git clone https://github.com/citrolabs/local-personal-memory-system.git
+cd local-personal-memory-system
+python3 scripts/auto-install.py --name "Your Name"
+
+# 2. Copy identity templates to your OpenClaw project
+cp integrations/openclaw/templates/MEMORY.md /path/to/your/project/
+cp -r integrations/openclaw/templates/_me/ /path/to/your/project/memory/
+
+# 3. Install Skill + Plugin
+cp integrations/openclaw/skill/SKILL.md /path/to/openclaw/skills/personal-memory-consumption/SKILL.md
+python3 integrations/openclaw/plugin/setup.py --pms-home /path/to/your/pms-install
+```
+
+Full guide: [docs/integration-openclaw.md](docs/integration-openclaw.md) | Design rationale: [docs/philosophy.md](docs/philosophy.md)
+
 ## Documentation
 
 - [INSTALL.md](INSTALL.md) — AI Agent installation guide
@@ -270,6 +297,8 @@ bash tests/test_e2e.sh
 - [docs/architecture.md](docs/architecture.md) — System internals
 - [docs/customization.md](docs/customization.md) — Extension guide
 - [docs/upgrade.md](docs/upgrade.md) — Upgrade procedures
+- [docs/philosophy.md](docs/philosophy.md) — Why Memory Stored ≠ Memory Used
+- [docs/integration-openclaw.md](docs/integration-openclaw.md) — OpenClaw integration guide
 
 ## License
 

@@ -1,0 +1,4 @@
+{
+  "pms_home": "",
+  "_comment": "Set pms_home to your PMS installation directory (where _me/, .claude/hooks/, config.json live). Example: /Users/yourname/Desktop/personal-memory-system-install"
+}
